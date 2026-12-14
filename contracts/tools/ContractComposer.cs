@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using YamlDotNet.Core;
@@ -6,6 +7,9 @@ using YamlDotNet.RepresentationModel;
 
 internal static class ContractComposer
 {
+    private static readonly TagName[] StringKeyTags =
+        [TagName.Empty, new("tag:yaml.org,2002:str"), new("!")];
+
     private static readonly HashSet<string> NamedEntries =
     [
         "schemas", "responses", "parameters", "examples", "requestBodies", "headers",
@@ -41,9 +45,21 @@ internal static class ContractComposer
     private static void AssignUniqueAnchors(YamlNode root)
     {
         // Loaded aliases share node instances. Anchor names from separate inputs can collide in the output.
+        var nextAnchor = 1;
+        foreach (var node in EnumerateNodes(root))
+        {
+            if (!node.Anchor.IsEmpty)
+            {
+                node.Anchor = new AnchorName("a" + nextAnchor.ToString(CultureInfo.InvariantCulture));
+                nextAnchor++;
+            }
+        }
+    }
+
+    private static IEnumerable<YamlNode> EnumerateNodes(YamlNode root)
+    {
         var visited = new HashSet<YamlNode>(ReferenceEqualityComparer.Instance);
         var pending = new Stack<YamlNode>();
-        var nextAnchor = 1;
         pending.Push(root);
         while (pending.TryPop(out var node))
         {
@@ -52,11 +68,7 @@ internal static class ContractComposer
                 continue;
             }
 
-            if (!node.Anchor.IsEmpty)
-            {
-                node.Anchor = new AnchorName("a" + nextAnchor.ToString(CultureInfo.InvariantCulture));
-                nextAnchor++;
-            }
+            yield return node;
 
             if (node is YamlMappingNode mapping)
             {
@@ -122,7 +134,21 @@ internal static class ContractComposer
             throw new InvalidDataException($"{file}: expected one YAML document.");
         }
 
-        return RequireMapping(yaml.Documents[0].RootNode, file);
+        var root = RequireMapping(yaml.Documents[0].RootNode, file);
+        foreach (var mapping in EnumerateNodes(root).OfType<YamlMappingNode>())
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var key in mapping.Children.Keys.OfType<YamlScalarNode>())
+            {
+                if (key.Value is { } name && StringKeyTags.Contains(key.Tag) && !names.Add(name))
+                {
+                    throw new InvalidDataException(
+                        $"{file}:{key.Start.Line}:{key.Start.Column}: duplicate mapping key '{name}'.");
+                }
+            }
+        }
+
+        return root;
     }
 
     private static void MergeFragment(YamlMappingNode root, YamlMappingNode fragment, string file)
@@ -161,7 +187,7 @@ internal static class ContractComposer
 
     private static YamlMappingNode GetOrCreateMapping(YamlMappingNode parent, YamlNode key, string location)
     {
-        if (!parent.Children.TryGetValue(key, out var value))
+        if (!TryGetEntry(parent, key, out var value))
         {
             value = new YamlMappingNode();
             parent.Add(key, value);
@@ -178,6 +204,29 @@ internal static class ContractComposer
     private static string RequireKey(YamlNode key, string location) =>
         (key as YamlScalarNode)?.Value ?? throw new InvalidDataException($"{location}: expected a scalar key.");
 
+    private static bool TryGetEntry(
+        YamlMappingNode mapping, YamlNode key, [NotNullWhen(true)] out YamlNode? value)
+    {
+        if (mapping.Children.TryGetValue(key, out value))
+        {
+            return true;
+        }
+
+        // YamlDotNet includes tags in key equality. Compare string spellings without changing emitted tags.
+        if (key is YamlScalarNode { Value: { } name } && StringKeyTags.Contains(key.Tag))
+        {
+            foreach (var tag in StringKeyTags)
+            {
+                if (tag != key.Tag && mapping.Children.TryGetValue(new YamlScalarNode(name) { Tag = tag }, out value))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     private static void MergeEntries(YamlMappingNode target, YamlMappingNode entries, string location)
     {
         foreach (var (key, value) in entries.Children)
@@ -189,7 +238,7 @@ internal static class ContractComposer
     private static void AddEntry(YamlMappingNode target, YamlNode key, YamlNode value, string location)
     {
         var name = RequireKey(key, location);
-        if (target.Children.ContainsKey(key))
+        if (TryGetEntry(target, key, out _))
         {
             throw new InvalidDataException($"{location}: duplicate entry '{name}'.");
         }
@@ -245,7 +294,7 @@ internal static class ContractComposer
     private static void ValidateDiscriminatorMapping(YamlNode root, YamlNode node, string location)
     {
         if (node is not YamlMappingNode discriminator ||
-            !discriminator.Children.TryGetValue(new YamlScalarNode("mapping"), out var mapping))
+            !TryGetEntry(discriminator, new YamlScalarNode("mapping"), out var mapping))
         {
             return;
         }
@@ -296,7 +345,7 @@ internal static class ContractComposer
             }
 
             var token = encoded.Replace("~1", "/").Replace("~0", "~");
-            if (current is YamlMappingNode mapping && mapping.Children.TryGetValue(new YamlScalarNode(token), out var child))
+            if (current is YamlMappingNode mapping && TryGetEntry(mapping, new YamlScalarNode(token), out var child))
             {
                 current = child;
             }
