@@ -18,6 +18,8 @@ Keep document-level OpenAPI metadata in `openapi.yaml`. The composer reads the t
 - Use top-level `x-*` extensions for contract metadata. For a reference-only capability, put references to owning operations and examples under `x-workspace`. Use distinct mapping keys for each contributor. The composer preserves extension values and merges the first level of mapping extensions.
 - Use local JSON Pointer references against the assembled document, such as `$ref: '#/components/schemas/Example'`. Escape a slash as `~1` and a tilde as `~0` within each pointer token. References work across fragments regardless of discovery order. Keep inline sample payloads under `example` or the `value` of a named Example Object.
 
+References inside workspace metadata are checked at any depth. OpenAPI Link parameters and request bodies are preserved as literal values or runtime expressions.
+
 Schema `$ref` and `$dynamicRef` resolve against their enclosing `$id` resource, or the assembled document when no `$id` applies. They can point to a resource, a JSON Pointer within it, or a `$anchor` or `$dynamicAnchor` declared in it. Relative resource identifiers resolve against the enclosing resource URI, with `https://openapi.invalid/openapi.yaml` as the composition base. All targets must be present in the assembled document.
 
 YAML anchors and aliases are scoped to their input file. The composer assigns unique anchor names in the output to preserve alias targets from each file.
@@ -31,6 +33,8 @@ Compose the YAML and find the operation under `paths`. Follow its parameter, req
 Keep calls pointed at the real API and implement loading, error and unavailable states while it is under development. The examples are documentation for inspection and manual review. Keep them out of the application runtime.
 
 ## Manual composition checks
+
+Run `node --test contracts/tools/reference-validation.test.cjs` from the repository root to check reference validation and literal payload preservation.
 
 Start with the unmodified template and run the composer. Create a temporary `capabilities/CAP-99.yaml` with the following content:
 

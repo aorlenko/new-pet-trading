@@ -12,17 +12,18 @@ internal static class ContractComposer
 
     private static readonly HashSet<string> NamedEntries =
     [
-        "schemas", "responses", "parameters", "examples", "requestBodies", "headers",
-        "securitySchemes", "links", "callbacks", "pathItems", "properties", "patternProperties",
-        "$defs", "definitions", "dependentSchemas", "content", "encoding", "mapping"
+        "schemas", "parameters", "examples", "requestBodies", "headers",
+        "securitySchemes", "links", "callbacks", "pathItems", "content", "encoding", "mapping"
     ];
 
     private static readonly HashSet<string> LiteralFields =
         ["example", "value", "default", "enum", "const", "externalValue"];
 
+    private static readonly HashSet<string> NamedSubschemas =
+        ["properties", "patternProperties", "$defs", "definitions", "dependentSchemas"];
+
     private static readonly HashSet<string> SubschemaFields =
     [
-        "properties", "patternProperties", "$defs", "definitions", "dependentSchemas",
         "additionalProperties", "unevaluatedProperties", "propertyNames",
         "items", "prefixItems", "contains", "unevaluatedItems",
         "allOf", "anyOf", "oneOf", "not", "if", "then", "else", "contentSchema"
@@ -256,13 +257,26 @@ internal static class ContractComposer
         public Dictionary<string, YamlNode> Anchors { get; } = new(StringComparer.Ordinal);
     }
 
+    private enum ReferenceContext
+    {
+        OpenApi,
+        NamedEntries,
+        Response,
+        NamedResponses,
+        Link,
+        NamedLinks,
+        Schema,
+        NamedSchemas,
+        WorkspaceMetadata
+    }
+
     private static void ValidateReferences(YamlNode root)
     {
         var document = new SchemaResource(DocumentUri, root);
         var resources = new Dictionary<Uri, SchemaResource> { [document.Uri] = document };
         var references = new List<(SchemaResource Resource, string Reference, string Location)>();
         // Index every resource and anchor before checking references, which can point forward across fragments.
-        CollectReferences(root, "#", document);
+        CollectReferences(root, "#", document, ReferenceContext.OpenApi);
 
         foreach (var (resource, reference, location) in references)
         {
@@ -273,13 +287,14 @@ internal static class ContractComposer
         }
 
         void CollectReferences(
-            YamlNode node, string location, SchemaResource resource, bool namedEntries = false, bool inSchema = false)
+            YamlNode node, string location, SchemaResource resource, ReferenceContext context)
         {
             if (node is YamlSequenceNode sequence)
             {
+                var itemContext = context == ReferenceContext.NamedEntries ? ReferenceContext.OpenApi : context;
                 for (var index = 0; index < sequence.Children.Count; index++)
                 {
-                    CollectReferences(sequence.Children[index], $"{location}/{index}", resource, inSchema: inSchema);
+                    CollectReferences(sequence.Children[index], $"{location}/{index}", resource, itemContext);
                 }
 
                 return;
@@ -290,8 +305,7 @@ internal static class ContractComposer
                 return;
             }
 
-            var schemaObject = inSchema && !namedEntries;
-            if (schemaObject)
+            if (context == ReferenceContext.Schema)
             {
                 resource = RegisterSchemaResource(resources, resource, mapping, location);
             }
@@ -300,12 +314,21 @@ internal static class ContractComposer
             {
                 var name = RequireKey(key, location);
                 var childLocation = $"{location}/{EncodePointerToken(name)}";
-                if (!namedEntries && LiteralFields.Contains(name))
+                var entryContext = context switch
                 {
+                    ReferenceContext.NamedEntries => ReferenceContext.OpenApi,
+                    ReferenceContext.NamedResponses => ReferenceContext.Response,
+                    ReferenceContext.NamedLinks => ReferenceContext.Link,
+                    ReferenceContext.NamedSchemas => ReferenceContext.Schema,
+                    _ => (ReferenceContext?)null
+                };
+                if (entryContext is { } entry)
+                {
+                    CollectReferences(value, childLocation, resource, entry);
                     continue;
                 }
 
-                if (schemaObject && name is ("$ref" or "$dynamicRef"))
+                if (context == ReferenceContext.Schema && name is ("$ref" or "$dynamicRef"))
                 {
                     if (value is not YamlScalarNode { Value: { } reference })
                     {
@@ -316,7 +339,7 @@ internal static class ContractComposer
                     continue;
                 }
 
-                if (!namedEntries && name is ("$ref" or "operationRef"))
+                if (name is ("$ref" or "operationRef"))
                 {
                     var reference = (value as YamlScalarNode)?.Value;
                     if (reference is null || !ResolvesDocumentPointer(root, reference))
@@ -327,18 +350,33 @@ internal static class ContractComposer
                     continue;
                 }
 
-                if (schemaObject && name == "discriminator")
+                if (context == ReferenceContext.Schema && name == "discriminator")
                 {
                     ValidateDiscriminatorMapping(root, value, childLocation);
                 }
 
-                if (schemaObject && !SubschemaFields.Contains(name))
+                var childContext = context switch
                 {
-                    continue;
-                }
+                    ReferenceContext.WorkspaceMetadata => ReferenceContext.WorkspaceMetadata,
+                    ReferenceContext.Schema when NamedSubschemas.Contains(name) => ReferenceContext.NamedSchemas,
+                    ReferenceContext.Schema when SubschemaFields.Contains(name) => ReferenceContext.Schema,
+                    ReferenceContext.Schema => (ReferenceContext?)null,
+                    ReferenceContext.Link when name is "requestBody" or "parameters" => null,
+                    _ when LiteralFields.Contains(name) => null,
+                    _ when childLocation == "#/x-workspace" => ReferenceContext.WorkspaceMetadata,
+                    _ when childLocation == "#/components/schemas" => ReferenceContext.NamedSchemas,
+                    _ when name == "schema" => ReferenceContext.Schema,
+                    _ when name == "responses" => ReferenceContext.NamedResponses,
+                    ReferenceContext.Response when name == "links" => ReferenceContext.NamedLinks,
+                    _ when childLocation == "#/components/links" => ReferenceContext.NamedLinks,
+                    _ when NamedEntries.Contains(name) => ReferenceContext.NamedEntries,
+                    _ => ReferenceContext.OpenApi
+                };
 
-                var childInSchema = inSchema || !namedEntries && (name == "schema" || childLocation == "#/components/schemas");
-                CollectReferences(value, childLocation, resource, !namedEntries && NamedEntries.Contains(name), childInSchema);
+                if (childContext is { } child)
+                {
+                    CollectReferences(value, childLocation, resource, child);
+                }
             }
         }
     }
