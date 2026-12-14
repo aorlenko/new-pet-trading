@@ -18,6 +18,8 @@ Keep document-level OpenAPI metadata in `openapi.yaml`. The composer reads the t
 - Use top-level `x-*` extensions for contract metadata. For a reference-only capability, put references to owning operations and examples under `x-workspace`. Use distinct mapping keys for each contributor. The composer preserves extension values and merges the first level of mapping extensions.
 - Use local JSON Pointer references against the assembled document, such as `$ref: '#/components/schemas/Example'`. Escape a slash as `~1` and a tilde as `~0` within each pointer token. References work across fragments regardless of discovery order. Keep inline sample payloads under `example` or the `value` of a named Example Object.
 
+Schema `$dynamicRef` targets also use local JSON Pointers. YAML anchors and aliases are scoped to their input file. The composer assigns unique anchor names in the output to preserve alias targets from each file.
+
 The composer rejects duplicate mapping keys in source YAML, duplicate merged entries and references it cannot resolve within the assembled document.
 
 ## Frontend development from the contract

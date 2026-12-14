@@ -34,7 +34,46 @@ internal static class ContractComposer
         }
 
         ValidateReferences(root, root, "#");
+        AssignUniqueAnchors(root);
         return new YamlStream(new YamlDocument(root));
+    }
+
+    private static void AssignUniqueAnchors(YamlNode root)
+    {
+        // Loaded aliases share node instances. Anchor names from separate inputs can collide in the output.
+        var visited = new HashSet<YamlNode>(ReferenceEqualityComparer.Instance);
+        var pending = new Stack<YamlNode>();
+        var nextAnchor = 1;
+        pending.Push(root);
+        while (pending.TryPop(out var node))
+        {
+            if (!visited.Add(node))
+            {
+                continue;
+            }
+
+            if (!node.Anchor.IsEmpty)
+            {
+                node.Anchor = new AnchorName("a" + nextAnchor.ToString(CultureInfo.InvariantCulture));
+                nextAnchor++;
+            }
+
+            if (node is YamlMappingNode mapping)
+            {
+                foreach (var (key, value) in mapping.Children)
+                {
+                    pending.Push(key);
+                    pending.Push(value);
+                }
+            }
+            else if (node is YamlSequenceNode sequence)
+            {
+                foreach (var child in sequence.Children)
+                {
+                    pending.Push(child);
+                }
+            }
+        }
     }
 
     private static IEnumerable<string> DiscoverFragments(string directory)
@@ -179,7 +218,7 @@ internal static class ContractComposer
                     continue;
                 }
 
-                if (!namedEntries && name is "$ref" or "operationRef")
+                if (!namedEntries && (name is "$ref" or "operationRef" || (inSchema && name == "$dynamicRef")))
                 {
                     var reference = (value as YamlScalarNode)?.Value;
                     if (reference is null || !Resolves(root, reference))
