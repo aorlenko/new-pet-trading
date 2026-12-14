@@ -28,6 +28,9 @@ internal static class ContractComposer
         "allOf", "anyOf", "oneOf", "not", "if", "then", "else", "contentSchema"
     ];
 
+    // Composition uses a stable base for the assembled document without loading any other documents.
+    private static readonly Uri DocumentUri = new("https://openapi.invalid/openapi.yaml");
+
     public static YamlStream Compose(string directory)
     {
         var rootFile = Path.Combine(directory, "openapi.yaml");
@@ -37,7 +40,7 @@ internal static class ContractComposer
             MergeFragment(root, ReadMapping(file), file);
         }
 
-        ValidateReferences(root, root, "#");
+        ValidateReferences(root);
         AssignUniqueAnchors(root);
         return new YamlStream(new YamlDocument(root));
     }
@@ -246,49 +249,182 @@ internal static class ContractComposer
         target.Add(key, value);
     }
 
-    private static void ValidateReferences(
-        YamlNode root, YamlNode node, string location, bool namedEntries = false, bool inSchema = false)
+    private sealed class SchemaResource(Uri uri, YamlNode root)
     {
-        if (node is YamlSequenceNode sequence)
+        public Uri Uri { get; } = uri;
+        public YamlNode Root { get; } = root;
+        public Dictionary<string, YamlNode> Anchors { get; } = new(StringComparer.Ordinal);
+    }
+
+    private static void ValidateReferences(YamlNode root)
+    {
+        var document = new SchemaResource(DocumentUri, root);
+        var resources = new Dictionary<Uri, SchemaResource> { [document.Uri] = document };
+        var references = new List<(SchemaResource Resource, string Reference, string Location)>();
+        // Index every resource and anchor before checking references, which can point forward across fragments.
+        CollectReferences(root, "#", document);
+
+        foreach (var (resource, reference, location) in references)
         {
-            for (var index = 0; index < sequence.Children.Count; index++)
+            if (!ResolvesSchemaReference(resources, resource, reference))
             {
-                ValidateReferences(root, sequence.Children[index], $"{location}/{index}", inSchema: inSchema);
+                throw new InvalidDataException($"{location}: unresolved reference '{reference}'.");
             }
         }
-        else if (node is YamlMappingNode mapping)
+
+        void CollectReferences(
+            YamlNode node, string location, SchemaResource resource, bool namedEntries = false, bool inSchema = false)
         {
+            if (node is YamlSequenceNode sequence)
+            {
+                for (var index = 0; index < sequence.Children.Count; index++)
+                {
+                    CollectReferences(sequence.Children[index], $"{location}/{index}", resource, inSchema: inSchema);
+                }
+
+                return;
+            }
+
+            if (node is not YamlMappingNode mapping)
+            {
+                return;
+            }
+
+            var schemaObject = inSchema && !namedEntries;
+            if (schemaObject)
+            {
+                resource = RegisterSchemaResource(resources, resource, mapping, location);
+            }
+
             foreach (var (key, value) in mapping.Children)
             {
                 var name = RequireKey(key, location);
                 var childLocation = $"{location}/{EncodePointerToken(name)}";
-                if (!namedEntries && (LiteralFields.Contains(name) || (inSchema && name == "examples")))
+                if (!namedEntries && LiteralFields.Contains(name))
                 {
                     continue;
                 }
 
-                if (!namedEntries && (name is "$ref" or "operationRef" || (inSchema && name == "$dynamicRef")))
+                if (schemaObject && name is ("$ref" or "$dynamicRef"))
+                {
+                    if (value is not YamlScalarNode { Value: { } reference })
+                    {
+                        throw new InvalidDataException($"{childLocation}: unresolved reference '{value.NodeType}'.");
+                    }
+
+                    references.Add((resource, reference, childLocation));
+                    continue;
+                }
+
+                if (!namedEntries && name is ("$ref" or "operationRef"))
                 {
                     var reference = (value as YamlScalarNode)?.Value;
-                    if (reference is null || !Resolves(root, reference))
+                    if (reference is null || !ResolvesDocumentPointer(root, reference))
                     {
                         throw new InvalidDataException($"{childLocation}: unresolved reference '{reference ?? value.NodeType.ToString()}'.");
                     }
-                }
-                else
-                {
-                    if (!namedEntries && inSchema && name == "discriminator")
-                    {
-                        ValidateDiscriminatorMapping(root, value, childLocation);
-                    }
 
-                    var childInSchema = inSchema
-                        ? namedEntries || SubschemaFields.Contains(name)
-                        : !namedEntries && (name == "schema" || childLocation == "#/components/schemas");
-                    ValidateReferences(root, value, childLocation, !namedEntries && NamedEntries.Contains(name), childInSchema);
+                    continue;
                 }
+
+                if (schemaObject && name == "discriminator")
+                {
+                    ValidateDiscriminatorMapping(root, value, childLocation);
+                }
+
+                if (schemaObject && !SubschemaFields.Contains(name))
+                {
+                    continue;
+                }
+
+                var childInSchema = inSchema || !namedEntries && (name == "schema" || childLocation == "#/components/schemas");
+                CollectReferences(value, childLocation, resource, !namedEntries && NamedEntries.Contains(name), childInSchema);
             }
         }
+    }
+
+    private static SchemaResource RegisterSchemaResource(
+        Dictionary<Uri, SchemaResource> resources, SchemaResource resource, YamlMappingNode schema, string location)
+    {
+        if (TryGetEntry(schema, new YamlScalarNode("$id"), out var id))
+        {
+            if (id is not YamlScalarNode { Value: { } identifier }
+                || !TryResolveResourceUri(resource.Uri, identifier, out var uri, out var fragment)
+                || fragment.Length != 0)
+            {
+                throw new InvalidDataException($"{location}/$id: expected a schema resource URI without a nonempty fragment.");
+            }
+
+            if (!resources.TryGetValue(uri, out var declaredResource))
+            {
+                declaredResource = new SchemaResource(uri, schema);
+                resources.Add(uri, declaredResource);
+            }
+
+            if (!ReferenceEquals(declaredResource.Root, schema))
+            {
+                throw new InvalidDataException($"{location}/$id: duplicate schema resource URI '{identifier}'.");
+            }
+
+            resource = declaredResource;
+        }
+
+        foreach (var keyword in new[] { "$anchor", "$dynamicAnchor" })
+        {
+            if (!TryGetEntry(schema, new YamlScalarNode(keyword), out var value))
+            {
+                continue;
+            }
+
+            if (value is not YamlScalarNode { Value: { } anchor } ||
+                !Regex.IsMatch(anchor, @"\A[A-Za-z_][-A-Za-z0-9._]*\z"))
+            {
+                throw new InvalidDataException($"{location}/{keyword}: invalid schema anchor.");
+            }
+
+            if (!resource.Anchors.TryAdd(anchor, schema) && !ReferenceEquals(resource.Anchors[anchor], schema))
+            {
+                throw new InvalidDataException($"{location}/{keyword}: duplicate schema anchor '{anchor}'.");
+            }
+        }
+
+        return resource;
+    }
+
+    private static bool ResolvesSchemaReference(
+        Dictionary<Uri, SchemaResource> resources, SchemaResource scope, string reference)
+    {
+        if (!TryResolveResourceUri(scope.Uri, reference, out var uri, out var encodedFragment) ||
+            !resources.TryGetValue(uri, out var target))
+        {
+            return false;
+        }
+
+        var fragment = Uri.UnescapeDataString(encodedFragment);
+        return fragment.Length == 0 || (fragment.StartsWith('/')
+            ? ResolvesPointer(target.Root, fragment)
+            : target.Anchors.ContainsKey(fragment));
+    }
+
+    private static bool TryResolveResourceUri(
+        Uri baseUri, string reference, [NotNullWhen(true)] out Uri? uri, out string fragment)
+    {
+        var separator = reference.IndexOf('#');
+        var resource = separator < 0 ? reference : reference[..separator];
+        fragment = separator < 0 ? "" : reference[(separator + 1)..];
+        uri = null;
+        if (Regex.IsMatch(reference, "%(?![0-9A-Fa-f]{2})"))
+        {
+            return false;
+        }
+
+        if (resource.Length == 0)
+        {
+            uri = baseUri;
+            return true;
+        }
+
+        return Uri.TryCreate(baseUri, resource, out uri);
     }
 
     private static void ValidateDiscriminatorMapping(YamlNode root, YamlNode node, string location)
@@ -306,7 +442,7 @@ internal static class ContractComposer
             var reference = target?.StartsWith('#') == true
                 ? target
                 : $"#/components/schemas/{Uri.EscapeDataString(EncodePointerToken(target ?? ""))}";
-            if (string.IsNullOrEmpty(target) || reference == "#" || !Resolves(root, reference))
+            if (string.IsNullOrEmpty(target) || reference == "#" || !ResolvesDocumentPointer(root, reference))
             {
                 var name = EncodePointerToken(RequireKey(key, mappingLocation));
                 throw new InvalidDataException(
@@ -318,14 +454,12 @@ internal static class ContractComposer
     private static string EncodePointerToken(string value) =>
         value.Replace("~", "~0").Replace("/", "~1");
 
-    private static bool Resolves(YamlNode root, string reference)
-    {
-        if (!reference.StartsWith('#') || Regex.IsMatch(reference, "%(?![0-9A-Fa-f]{2})"))
-        {
-            return false;
-        }
+    private static bool ResolvesDocumentPointer(YamlNode root, string reference) =>
+        reference.StartsWith('#') && !Regex.IsMatch(reference, "%(?![0-9A-Fa-f]{2})") &&
+        ResolvesPointer(root, Uri.UnescapeDataString(reference[1..]));
 
-        var pointer = Uri.UnescapeDataString(reference[1..]);
+    private static bool ResolvesPointer(YamlNode root, string pointer)
+    {
         if (pointer.Length == 0)
         {
             return true;
