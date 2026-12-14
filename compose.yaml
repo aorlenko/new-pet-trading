@@ -1,0 +1,21 @@
+services:
+  backend:
+    build: ./backend
+    environment:
+      ASPNETCORE_HTTP_PORTS: "8080"
+      ConnectionStrings__TradingPets: "Data Source=/app/data/trading-pets.db"
+    volumes:
+      - sqlite-data:/app/data
+
+  frontend:
+    build: ./frontend
+    depends_on:
+      - backend
+    environment:
+      BACKEND_PROXY_TARGET: http://backend:8080
+    # Open http://localhost:5173 and check http://localhost:5173/health/ready.
+    ports:
+      - "127.0.0.1:5173:5173"
+
+volumes:
+  sqlite-data:
