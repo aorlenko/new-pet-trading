@@ -10,11 +10,19 @@ internal static class ContractComposer
     [
         "schemas", "responses", "parameters", "examples", "requestBodies", "headers",
         "securitySchemes", "links", "callbacks", "pathItems", "properties", "patternProperties",
-        "$defs", "dependentSchemas", "content", "encoding", "mapping"
+        "$defs", "definitions", "dependentSchemas", "content", "encoding", "mapping"
     ];
 
     private static readonly HashSet<string> LiteralFields =
         ["example", "value", "default", "enum", "const", "externalValue"];
+
+    private static readonly HashSet<string> SubschemaFields =
+    [
+        "properties", "patternProperties", "$defs", "definitions", "dependentSchemas",
+        "additionalProperties", "unevaluatedProperties", "propertyNames",
+        "items", "prefixItems", "contains", "unevaluatedItems",
+        "allOf", "anyOf", "oneOf", "not", "if", "then", "else", "contentSchema"
+    ];
 
     public static YamlStream Compose(string directory)
     {
@@ -150,13 +158,14 @@ internal static class ContractComposer
         target.Add(key, value);
     }
 
-    private static void ValidateReferences(YamlNode root, YamlNode node, string location, bool namedEntries = false)
+    private static void ValidateReferences(
+        YamlNode root, YamlNode node, string location, bool namedEntries = false, bool inSchema = false)
     {
         if (node is YamlSequenceNode sequence)
         {
             for (var index = 0; index < sequence.Children.Count; index++)
             {
-                ValidateReferences(root, sequence.Children[index], $"{location}/{index}");
+                ValidateReferences(root, sequence.Children[index], $"{location}/{index}", inSchema: inSchema);
             }
         }
         else if (node is YamlMappingNode mapping)
@@ -165,6 +174,11 @@ internal static class ContractComposer
             {
                 var name = RequireKey(key, location);
                 var childLocation = $"{location}/{EncodePointerToken(name)}";
+                if (!namedEntries && (LiteralFields.Contains(name) || (inSchema && name == "examples")))
+                {
+                    continue;
+                }
+
                 if (!namedEntries && name is "$ref" or "operationRef")
                 {
                     var reference = (value as YamlScalarNode)?.Value;
@@ -173,10 +187,42 @@ internal static class ContractComposer
                         throw new InvalidDataException($"{childLocation}: unresolved reference '{reference ?? value.NodeType.ToString()}'.");
                     }
                 }
-                else if (namedEntries || !LiteralFields.Contains(name))
+                else
                 {
-                    ValidateReferences(root, value, childLocation, !namedEntries && NamedEntries.Contains(name));
+                    if (!namedEntries && inSchema && name == "discriminator")
+                    {
+                        ValidateDiscriminatorMapping(root, value, childLocation);
+                    }
+
+                    var childInSchema = inSchema
+                        ? namedEntries || SubschemaFields.Contains(name)
+                        : !namedEntries && (name == "schema" || childLocation == "#/components/schemas");
+                    ValidateReferences(root, value, childLocation, !namedEntries && NamedEntries.Contains(name), childInSchema);
                 }
+            }
+        }
+    }
+
+    private static void ValidateDiscriminatorMapping(YamlNode root, YamlNode node, string location)
+    {
+        if (node is not YamlMappingNode discriminator ||
+            !discriminator.Children.TryGetValue(new YamlScalarNode("mapping"), out var mapping))
+        {
+            return;
+        }
+
+        var mappingLocation = $"{location}/mapping";
+        foreach (var (key, value) in RequireMapping(mapping, mappingLocation).Children)
+        {
+            var target = (value as YamlScalarNode)?.Value;
+            var reference = target?.StartsWith('#') == true
+                ? target
+                : $"#/components/schemas/{Uri.EscapeDataString(EncodePointerToken(target ?? ""))}";
+            if (string.IsNullOrEmpty(target) || reference == "#" || !Resolves(root, reference))
+            {
+                var name = EncodePointerToken(RequireKey(key, mappingLocation));
+                throw new InvalidDataException(
+                    $"{mappingLocation}/{name}: unresolved discriminator target '{target ?? value.NodeType.ToString()}'.");
             }
         }
     }
