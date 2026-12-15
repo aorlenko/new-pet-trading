@@ -1,0 +1,53 @@
+paths:
+  /api/v1/refresh:
+    get:
+      operationId: subscribeToRefresh
+      summary: Subscribe to refresh signals for the authenticated Trader
+      security:
+        - TraderSession: []
+      responses:
+        '200':
+          description: |
+            Server-sent events named refresh. Each event's data field is a JSON
+            RefreshEnvelope. Refetch affected data over its authorized HTTP endpoints.
+            After reconnecting, refetch registered data to recover missed signals.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+              example: |
+                event: refresh
+                data: {"resources":["newSupply","leaderboard"]}
+
+        '401':
+          description: A valid Trader session is required.
+components:
+  schemas:
+    RefreshEnvelope:
+      type: object
+      additionalProperties: false
+      required: [resources]
+      properties:
+        resources:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/RefreshResource'
+    RefreshResource:
+      type: string
+      enum:
+        - newSupply
+        - traderPanel
+        - petLifecycle
+        - marketView
+        - petAnalysis
+        - ownBids
+        - sellerActiveBid
+        - notifications
+        - leaderboard
+  examples:
+    RefreshEnvelopeExample:
+      summary: A selector-only refresh signal
+      value:
+        resources: [newSupply, leaderboard]
