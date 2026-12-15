@@ -1,0 +1,82 @@
+paths:
+  /api/v1/identity/session:
+    post:
+      operationId: signInTrader
+      summary: Sign in with an exercise account
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TraderSignIn'
+      responses:
+        '200':
+          description: The resolved Trader. The browser receives the session cookie for same-origin API and refresh requests.
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TraderIdentity'
+        '400':
+          description: The JSON request body could not be read.
+        '401':
+          description: Invalid or missing exercise credentials.
+        '415':
+          description: The request must use a JSON content type.
+    get:
+      operationId: getCurrentTrader
+      summary: Read the authenticated Trader
+      security:
+        - TraderSession: []
+      responses:
+        '200':
+          description: The current session's Trader.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TraderIdentity'
+        '401':
+          description: A valid Trader session is required.
+    delete:
+      operationId: signOutTrader
+      summary: Clear the Trader session cookie
+      security:
+        - TraderSession: []
+      responses:
+        '204':
+          description: The browser's Trader session cookie was cleared.
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+        '401':
+          description: There was no valid Trader session to clear.
+components:
+  securitySchemes:
+    TraderSession:
+      type: apiKey
+      in: cookie
+      name: trading-pets-session
+      description: An HttpOnly same-origin session cookie sent with private HTTP requests and EventSource connections.
+  schemas:
+    TraderSignIn:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+        password:
+          type: string
+          format: password
+    TraderIdentity:
+      type: object
+      required: [traderId, displayName]
+      properties:
+        traderId:
+          type: string
+        displayName:
+          type: string
