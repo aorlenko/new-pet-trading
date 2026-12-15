@@ -1,0 +1,139 @@
+paths:
+  /api/v1/pets/{petId}/lifecycle:
+    get:
+      operationId: getPetLifecycle
+      summary: Read a pet's lifecycle and intrinsic valuation
+      description: |
+        The current owner can read the pet from their inventory. Other authenticated Traders
+        can read it only while it has an active market listing. An unknown pet and another
+        Trader's unlisted pet produce the same 404 response.
+
+        Age is elapsed time in years since creation and continues through listings, ownership
+        changes and expiry. New pets start at age zero, full health and the breed's starting
+        desirability. The valuation scheduler uses a configurable interval of 60 seconds by
+        default. It adjusts health and desirability independently by up to 5% of each current
+        value and clamps the results to 0–100 and 1–10 respectively.
+
+        For a live pet, intrinsic value in dollars is the breed's fixed retail price multiplied
+        by (health / 100), (desirability / 10) and (1 - ageYears / lifespanYears), rounded to
+        cents. The read uses the latest valuation metrics and evaluates age and expiry at the
+        time of the snapshot. At or beyond lifespan, expired is true and intrinsic value is
+        zero even between scheduled ticks. Expiry preserves ownership, active listings and
+        eligibility for listing, bidding and sale.
+      security:
+        - TraderSession: []
+      parameters:
+        - name: petId
+          in: path
+          required: true
+          description: Opaque, case-sensitive identifier of an individual pet.
+          schema:
+            type: string
+            minLength: 1
+          example: labrador-4
+      responses:
+        '200':
+          description: Current lifecycle snapshot with the same fields for live and expired pets.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PetLifecycle'
+              examples:
+                firstNewLabrador:
+                  $ref: '#/components/examples/NewPetPurchaseFirstLabradorLifecycle'
+                secondNewLabrador:
+                  $ref: '#/components/examples/NewPetPurchaseSecondLabradorLifecycle'
+                liveLabrador:
+                  summary: SC-TRD-04 live Labrador with a $100 base value
+                  value: {petId: labrador-3, breedId: labrador, ageYears: 3.12, lifespanYears: 12, health: 92.11,
+                    desirability: 8, intrinsicValue: 54.53, expired: false}
+                liveSphynx:
+                  summary: SC-TRD-04 live Sphynx with a $70 base value
+                  value: {petId: sphynx-1, breedId: sphynx, ageYears: 12.29, lifespanYears: 13, health: 77.82,
+                    desirability: 5, intrinsicValue: 1.49, expired: false}
+                beforeLifespan:
+                  summary: SC-TRD-05 immediately before expiry
+                  value: {petId: labrador-4, breedId: labrador, ageYears: 11.99, lifespanYears: 12, health: 100,
+                    desirability: 8, intrinsicValue: 0.07, expired: false}
+                atLifespan:
+                  summary: SC-TRD-05 intrinsic value reaches zero at lifespan
+                  value: {petId: labrador-4, breedId: labrador, ageYears: 12, lifespanYears: 12, health: 100,
+                    desirability: 8, intrinsicValue: 0, expired: true}
+                afterLifespan:
+                  summary: SC-TRD-05 intrinsic value stays zero as the expired pet ages
+                  value: {petId: labrador-4, breedId: labrador, ageYears: 12.01, lifespanYears: 12, health: 100,
+                    desirability: 8, intrinsicValue: 0, expired: true}
+                beforeValuationTick:
+                  summary: SC-TRD-06 before a scheduled valuation update
+                  value: {petId: labrador-5, breedId: labrador, ageYears: 3, lifespanYears: 12, health: 80,
+                    desirability: 5, intrinsicValue: 30, expired: false}
+                afterValuationTick:
+                  summary: SC-TRD-06 after health increases by 5% and desirability decreases by 5%
+                  value: {petId: labrador-5, breedId: labrador, ageYears: 3.000002, lifespanYears: 12, health: 84,
+                    desirability: 4.75, intrinsicValue: 29.92, expired: false}
+        '400':
+          description: The supplied pet identifier fails the non-empty string constraint.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code]
+                additionalProperties: false
+                properties:
+                  code:
+                    type: string
+                    const: invalidPetId
+              example: {code: invalidPetId}
+        '401':
+          description: Trader credentials are missing or invalid. The shared authentication challenge has no response body.
+        '404':
+          description: No visible pet matches the identifier. The status and body are identical for an unknown pet and
+            another Trader's unlisted pet.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code]
+                additionalProperties: false
+                properties:
+                  code:
+                    type: string
+                    const: petNotFound
+              example: {code: petNotFound}
+components:
+  examples:
+    PetLifecycleOwnerRefresh:
+      summary: Refresh the affected owner reads
+      description: Send only to authenticated subscribers of the current owner. This example applies when the
+        owner's inventory or portfolio, lifecycle read and pet analysis all need to be refetched.
+      value:
+        resources: [traderPanel, petLifecycle, petAnalysis]
+    PetLifecycleMarketRefresh:
+      summary: Refresh affected market reads for an actively listed pet
+      description: Send to eligible authenticated market viewers while the pet is actively listed. Include only
+        selectors for visible reads affected by the update. This example applies when the lifecycle snapshot,
+        market view and pet analysis all change.
+      value:
+        resources: [petLifecycle, marketView, petAnalysis]
+    PetLifecycleLeaderboardRefresh:
+      summary: Refresh the leaderboard when a visible portfolio total changes
+      description: Send separately to authenticated Traders when the update changes a displayed total, including
+        a change from the expired-pet market value rules.
+      value:
+        resources: [leaderboard]
+x-workspace:
+  cap03PetLifecycle:
+    refresh:
+      description: |
+        Publish selector-only SSE refresh events after a committed valuation update changes
+        displayed data and when visible expiry changes at the lifespan boundary, including
+        between ticks. Use the applicable audience for each selector. Clients refetch affected
+        authorized HTTP reads on a signal and refetch registered reads on reconnect.
+      operation:
+        $ref: '#/paths/~1api~1v1~1refresh/get'
+      envelope:
+        $ref: '#/components/schemas/RefreshEnvelope'
+      examples:
+        - $ref: '#/components/examples/PetLifecycleOwnerRefresh'
+        - $ref: '#/components/examples/PetLifecycleMarketRefresh'
+        - $ref: '#/components/examples/PetLifecycleLeaderboardRefresh'

@@ -1,0 +1,189 @@
+paths:
+  /api/v1/me/trader-panel:
+    get:
+      operationId: getMyTraderPanel
+      summary: Read the authenticated Trader's inventory and portfolio
+      description: |
+        The Trader session alone determines whose panel is returned. The request
+        takes no Trader selector, path or query parameters, or body.
+        Inventory, cash balances and portfolio value come from one consistent snapshot.
+      security:
+        - TraderSession: []
+      responses:
+        '200':
+          description: The authenticated Trader's private portfolio snapshot.
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                const: 'private, no-store'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TraderPanel'
+              examples:
+                listedAndUnlisted:
+                  summary: Two owned Poodles, one listed at $60
+                  description: |
+                    The listed pet's active $40 bid determines its market value.
+                    The other pet has no active bid or prior trade and uses its intrinsic value.
+                  value:
+                    inventory:
+                      - lifecycle:
+                          petId: poodle-4
+                          breedId: poodle
+                          ageYears: 1.4
+                          lifespanYears: 14
+                          health: 100
+                          desirability: 7.8
+                          intrinsicValue: 77.22
+                          expired: false
+                        marketValue: 40
+                        activeListing:
+                          listingId: listing-2
+                          askingPrice: 60
+                      - lifecycle:
+                          petId: poodle-6
+                          breedId: poodle
+                          ageYears: 0
+                          lifespanYears: 14
+                          health: 100
+                          desirability: 9
+                          intrinsicValue: 99
+                          expired: false
+                        marketValue: 99
+                    availableCash: 291
+                    lockedCash: 15
+                    totalPortfolioValue: 445
+                emptyInventory:
+                  summary: No owned pets and $12 locked in an active bid
+                  value:
+                    inventory: []
+                    availableCash: 388
+                    lockedCash: 12
+                    totalPortfolioValue: 400
+                expiredHoldings:
+                  summary: Two expired Poodles with different trade histories
+                  description: |
+                    Neither pet has an active bid. The first last traded for $25.
+                    The second has only its original new-supply purchase and contributes zero.
+                  value:
+                    inventory:
+                      - lifecycle:
+                          petId: poodle-2
+                          breedId: poodle
+                          ageYears: 15
+                          lifespanYears: 14
+                          health: 70
+                          desirability: 9
+                          intrinsicValue: 0
+                          expired: true
+                        marketValue: 25
+                      - lifecycle:
+                          petId: poodle-3
+                          breedId: poodle
+                          ageYears: 14
+                          lifespanYears: 14
+                          health: 70
+                          desirability: 9
+                          intrinsicValue: 0
+                          expired: true
+                        marketValue: 0
+                    availableCash: 400
+                    lockedCash: 0
+                    totalPortfolioValue: 425
+        '401':
+          description: The Trader session is missing or invalid. No private panel data is returned.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code]
+                properties:
+                  code:
+                    type: string
+                    const: authenticationRequired
+                additionalProperties: false
+              example:
+                code: authenticationRequired
+components:
+  schemas:
+    TraderPanel:
+      type: object
+      additionalProperties: false
+      required: [inventory, availableCash, lockedCash, totalPortfolioValue]
+      properties:
+        inventory:
+          type: array
+          description: |
+            One entry per pet currently owned by the authenticated Trader, with no count cap.
+            Listed and expired pets remain in this same inventory while owned.
+            A completed sale transfers the pet from the seller's inventory to the buyer's.
+            An empty inventory is an empty array.
+          items:
+            $ref: '#/components/schemas/TraderInventoryPet'
+        availableCash:
+          $ref: '#/components/schemas/MoneyAmount'
+          description: Cash currently available to spend.
+        lockedCash:
+          $ref: '#/components/schemas/MoneyAmount'
+          description: Cash reserved by the Trader's own active bids.
+        totalPortfolioValue:
+          $ref: '#/components/schemas/MoneyAmount'
+          description: Available cash plus locked cash plus the sum of all inventory market values from this snapshot.
+    TraderInventoryPet:
+      type: object
+      additionalProperties: false
+      required: [lifecycle, marketValue]
+      properties:
+        lifecycle:
+          $ref: '#/components/schemas/PetLifecycle'
+        marketValue:
+          $ref: '#/components/schemas/MoneyAmount'
+          description: |
+            Use the active bid amount first, otherwise use this pet's most recent completed
+            secondary-market trade price. If neither exists, use zero for an expired pet
+            and current intrinsic value for an unexpired pet. New-supply purchase prices and
+            asking prices are excluded. Withdrawn or rejected bids cease to count.
+        activeListing:
+          $ref: '#/components/schemas/OwnedPetListing'
+    OwnedPetListing:
+      type: object
+      additionalProperties: false
+      description: |
+        Present only while this pet is actively listed. Presence supplies the Listed badge,
+        asking price and owner listing controls. Omit the field for unlisted pets.
+      required: [listingId, askingPrice]
+      properties:
+        listingId:
+          type: string
+          minLength: 1
+          description: Opaque identifier of the active listing.
+        askingPrice:
+          $ref: '#/components/schemas/MoneyAmount'
+          exclusiveMinimum: 0
+          description: Positive asking price in dollars.
+  examples:
+    TraderPanelOwnerRefresh:
+      summary: Private refresh for an affected Trader
+      description: |
+        After a committed change to the panel, send this selector only to authenticated
+        connections for each Trader whose own panel is affected. For a bid withdrawal,
+        this includes the buyer whose cash was released and the owner if their pet's
+        market value changed. For a completed trade, this includes both buyer and seller.
+        Refetch the authorized panel on this signal and when the stream reconnects.
+      value:
+        resources: [traderPanel]
+x-workspace:
+  cap04TraderPanel:
+    operation:
+      $ref: '#/paths/~1api~1v1~1me~1trader-panel/get'
+    refresh:
+      description: The example value is JSON data for an SSE event named refresh.
+      operation:
+        $ref: '#/paths/~1api~1v1~1refresh/get'
+      envelope:
+        $ref: '#/components/schemas/RefreshEnvelope'
+      examples:
+        - $ref: '#/components/examples/TraderPanelOwnerRefresh'
