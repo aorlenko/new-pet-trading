@@ -1,0 +1,219 @@
+paths:
+  /api/v1/market/listings:
+    get:
+      operationId: getMarketListings
+      summary: Read the active secondary-market listings
+      description: |
+        Return one row per active listing, newest listedAt first. Withdrawal or
+        a completed sale removes that listing. Relisting creates a fresh
+        listing ID and timestamp. A breed with zero new supply can still appear.
+
+        Refetch on marketView and on reconnect. An open Pet Analysis also
+        refetches on marketView because the selected listing may have closed.
+      security:
+        - TraderSession: []
+      responses:
+        '200':
+          description: The active listings with asking price, prior trade price and breed supply.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MarketView'
+              examples:
+                newestFirst:
+                  summary: SC-TRD-17 Trader C finds Trader B's newly listed Poodle
+                  description: |
+                    Trader B bought one new Poodle, reducing its breed's
+                    supply from three to two. Trader C sees that listing
+                    before an older listing with a completed trade in its
+                    history. Trader C opens analysis for listing-poodle-1.
+                  value:
+                    listings:
+                      - listing:
+                          listingId: listing-poodle-1
+                          petId: poodle-analysis
+                          sellerId: trader-b
+                          askingPrice: 75
+                          listedAt: '2026-12-14T12:01:00Z'
+                        breedId: poodle
+                        breedName: Poodle
+                        mostRecentTradePrice: null
+                        newSupplyCount: 2
+                      - listing:
+                          listingId: listing-bulldog-1
+                          petId: bulldog-expired
+                          sellerId: trader-a
+                          askingPrice: 50
+                          listedAt: '2026-12-14T12:00:00Z'
+                        breedId: bulldog
+                        breedName: Bulldog
+                        mostRecentTradePrice: 45
+                        newSupplyCount: 0
+                emptyMarket:
+                  summary: No active listings
+                  value: {listings: []}
+        '401':
+          description: A valid Trader session is required.
+  /api/v1/listings/{listingId}/analysis:
+    get:
+      operationId: getPetAnalysis
+      summary: Read the fundamentals of an actively listed pet
+      description: |
+        Read the selected listing's current pet lifecycle snapshot and breed
+        maintenance cost. An expired pet with an active listing still returns
+        its analysis with expired set to true and intrinsic value set to zero.
+
+        Refetch open analysis on petAnalysis, marketView and reconnect. If the
+        listing is no longer active, show it as unavailable before any bid action.
+      security:
+        - TraderSession: []
+      parameters:
+        - name: listingId
+          in: path
+          required: true
+          description: Opaque, case-sensitive ID of the specific listing instance from Market View.
+          schema:
+            $ref: '#/components/schemas/Listing/properties/listingId'
+          example: listing-poodle-1
+      responses:
+        '200':
+          description: The pet's current age, health, desirability, intrinsic value and expiry, with breed maintenance.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PetAnalysis'
+              examples:
+                suppliedPoodle:
+                  summary: SC-TRD-17 Trader C opens analysis for listing-poodle-1
+                  description: |
+                    The published Poodle starts at age 0 with 100% health,
+                    desirability 9/10, a 14-year lifespan, $6 maintenance and a
+                    $110 fixed retail price. At age 2 with 100% health and
+                    desirability 9, its intrinsic value is $84.86. Trader C
+                    uses these fundamentals to decide how much to bid.
+                  value:
+                    breedName: Poodle
+                    pet:
+                      petId: poodle-analysis
+                      breedId: poodle
+                      ageYears: 2
+                      lifespanYears: 14
+                      health: 100
+                      desirability: 9
+                      intrinsicValue: 84.86
+                      expired: false
+                    maintenanceCost: 6
+                expiredPet:
+                  summary: An expired Bulldog still has an active listing
+                  value:
+                    breedName: Bulldog
+                    pet:
+                      petId: bulldog-expired
+                      breedId: bulldog
+                      ageYears: 10
+                      lifespanYears: 10
+                      health: 70
+                      desirability: 6
+                      intrinsicValue: 0
+                      expired: true
+                    maintenanceCost: 7
+        '400':
+          description: The supplied listing ID fails the non-empty string constraint.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [code]
+                properties:
+                  code: {type: string, const: invalidListingId}
+              example: {code: invalidListingId}
+        '401':
+          description: A valid Trader session is required.
+        '404':
+          description: The listing is unknown or closed. A relisted pet is accessible through its new listing ID.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [code]
+                properties:
+                  code: {type: string, const: listingNotFound}
+              example: {code: listingNotFound}
+components:
+  schemas:
+    MarketView:
+      type: object
+      additionalProperties: false
+      required: [listings]
+      properties:
+        listings:
+          type: array
+          description: Active listings in descending listedAt order.
+          items:
+            $ref: '#/components/schemas/MarketListing'
+    MarketListing:
+      type: object
+      additionalProperties: false
+      required: [listing, breedId, breedName, mostRecentTradePrice, newSupplyCount]
+      properties:
+        listing:
+          $ref: '#/components/schemas/Listing'
+        breedId:
+          $ref: '#/components/schemas/Breed/properties/breedId'
+        breedName:
+          $ref: '#/components/schemas/BreedName'
+        mostRecentTradePrice:
+          description: |
+            Dollars from this individual pet's last completed secondary-market
+            trade, preserved across relisting. Null displays as "No prior
+            trade". Retail purchases, other pets' trades, asking prices and
+            bids do not set this field.
+          anyOf:
+            - $ref: '#/components/schemas/MoneyAmount'
+              exclusiveMinimum: 0
+            - type: 'null'
+        newSupplyCount:
+          $ref: '#/components/schemas/BreedSupply/properties/newSupplyCount'
+    PetAnalysis:
+      type: object
+      additionalProperties: false
+      required: [breedName, pet, maintenanceCost]
+      properties:
+        breedName:
+          $ref: '#/components/schemas/BreedName'
+          description: Pet Dictionary name for pet.breedId.
+        pet:
+          $ref: '#/components/schemas/PetLifecycle'
+        maintenanceCost:
+          $ref: '#/components/schemas/Breed/properties/maintenanceCost'
+  examples:
+    MarketDiscoveryRefresh:
+      summary: Refetch market listings and open analysis
+      description: |
+        Send after a committed listing change, sale or change in displayed
+        breed supply to eligible authenticated market viewers.
+      value:
+        resources: [marketView]
+    ListedPetAnalysisRefresh:
+      summary: Refetch open analysis after a listed pet's lifecycle changes
+      description: |
+        Send to eligible authenticated market viewers after a committed
+        valuation changes a listed pet's fundamentals or expiry.
+      value:
+        resources: [petAnalysis]
+x-workspace:
+  cap06MarketDiscovery:
+    refresh:
+      description: |
+        These examples are JSON data for SSE events named refresh. Refetch the
+        affected HTTP reads after a signal and on reconnect. Send private
+        selectors separately and only to their eligible authenticated recipients.
+      operation:
+        $ref: '#/paths/~1api~1v1~1refresh/get'
+      envelope:
+        $ref: '#/components/schemas/RefreshEnvelope'
+      examples:
+        - $ref: '#/components/examples/MarketDiscoveryRefresh'
+        - $ref: '#/components/examples/ListedPetAnalysisRefresh'
