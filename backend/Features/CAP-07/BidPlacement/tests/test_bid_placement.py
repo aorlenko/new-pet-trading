@@ -139,8 +139,9 @@ class BidPlacementTest(unittest.TestCase):
         status, initial = self.place("b", "first", 55)
         self.assertEqual((status, initial["status"], self.cash("b")), (201, "active", (45, 55)))
         self.assertEqual(self.refresh(), [{
-            "trader-a": ["Notifications", "SellerActiveBid"],
-            "trader-b": ["Notifications", "OwnBids", "TraderPanel"], "trader-c": [],
+            "trader-a": ["Leaderboard", "Notifications", "SellerActiveBid"],
+            "trader-b": ["Leaderboard", "Notifications", "OwnBids", "TraderPanel"],
+            "trader-c": ["Leaderboard"],
         }])
         status, error = self.place("c", "first", 55)
         self.assertEqual((status, error["code"]), (409, "equal_to_active_bid"))
@@ -158,6 +159,11 @@ class BidPlacementTest(unittest.TestCase):
         self.assertEqual((status, replacement["status"]), (201, "active"))
         self.assertEqual(self.cash("b"), (100, 0))
         self.assertEqual(self.cash("c"), (40, 60))
+        self.assertEqual(self.refresh(), [{
+            "trader-a": ["Leaderboard", "Notifications", "SellerActiveBid"],
+            "trader-b": ["Leaderboard", "Notifications", "OwnBids", "TraderPanel"],
+            "trader-c": ["Leaderboard", "Notifications", "OwnBids", "TraderPanel"],
+        }])
         self.assertEqual(self.own("a"), [])
         self.assertEqual(self.own("b"), [dict(initial, status="outbid")])
         self.assertCountEqual([row["bidId"] for row in self.own("c")], [lower["bidId"], replacement["bidId"]])
@@ -189,8 +195,14 @@ class BidPlacementTest(unittest.TestCase):
         self.assertEqual(self.active("a", "second"), (204, None))
         status, active = self.place("c", "second", 65)
         self.assertEqual((status, active["status"], self.cash("c")), (201, "active", (0, 100)))
+        self.refresh()
         self.assertEqual(self.place("c", "third", 0)[0], 201)
         self.assertEqual(self.cash("c"), (0, 100))
+        self.assertEqual(self.refresh(), [{
+            "trader-a": ["Notifications", "SellerActiveBid"],
+            "trader-b": [],
+            "trader-c": ["Notifications", "OwnBids"],
+        }])
 
     def test_concurrent_bids_leave_one_active_and_consistent_locks(self):
         with ThreadPoolExecutor(max_workers=2) as pool:

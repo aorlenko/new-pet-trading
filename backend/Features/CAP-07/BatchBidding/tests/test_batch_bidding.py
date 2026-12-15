@@ -54,9 +54,9 @@ class BatchBiddingTest(placement.BidPlacementTest):
         self.assertEqual([notice["kind"] for notice in self.feed("b")], ["bidHighest", "bidOutbid"])
         self.assertEqual([notice["kind"] for notice in self.feed("c")], ["bidHighest", "bidHighest"])
         self.assertEqual(self.refresh(), [{
-            "trader-a": ["Notifications", "SellerActiveBid"],
-            "trader-b": ["Notifications", "OwnBids", "TraderPanel"],
-            "trader-c": ["Notifications", "OwnBids", "TraderPanel"],
+            "trader-a": ["Leaderboard", "Notifications", "SellerActiveBid"],
+            "trader-b": ["Leaderboard", "Notifications", "OwnBids", "TraderPanel"],
+            "trader-c": ["Leaderboard", "Notifications", "OwnBids", "TraderPanel"],
         }])
 
     def test_refused_entries_leave_rows_locks_notices_and_refresh_unchanged(self):
