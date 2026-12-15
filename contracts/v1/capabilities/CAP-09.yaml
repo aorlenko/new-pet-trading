@@ -1,0 +1,98 @@
+paths:
+  /api/v1/leaderboard:
+    get:
+      operationId: getLeaderboard
+      summary: Read the leaderboard
+      description: |
+        The request uses the Trader session and takes no path parameters,
+        query parameters or body. It returns one entry per Trader, including
+        the authenticated Trader. The order of entries does not imply rank.
+
+        Use the same portfolio value calculation as the private Trader panel.
+        Add available cash, locked cash and the market value of every pet the
+        Trader owns. For each pet, use the active bid if present, otherwise the
+        most recent secondary-market trade price. If neither exists, use the
+        current intrinsic value for an unexpired pet or zero for an expired pet.
+        A new-supply purchase does not count as a secondary-market trade.
+
+        Each entry exposes only the Trader's display name and total portfolio
+        value. Cash balances and inventory details belong to the owner's
+        private Trader panel.
+
+        Fetch when opening the leaderboard. Refetch immediately on a
+        leaderboard refresh signal and after reconnecting to the refresh stream.
+      security:
+        - TraderSession: []
+      responses:
+        '200':
+          description: The current total portfolio value of each Trader.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Leaderboard'
+              examples:
+                exerciseTraders:
+                  summary: SC-TRD-18 initial leaderboard
+                  value:
+                    entries:
+                      - {traderName: Trader B, totalPortfolioValue: 500}
+                      - {traderName: Trader C, totalPortfolioValue: 450}
+                      - {traderName: Trader A, totalPortfolioValue: 470}
+                afterValuation:
+                  summary: SC-TRD-18 refetch after Trader A's total increases by $10
+                  value:
+                    entries:
+                      - {traderName: Trader B, totalPortfolioValue: 500}
+                      - {traderName: Trader C, totalPortfolioValue: 450}
+                      - {traderName: Trader A, totalPortfolioValue: 480}
+        '401':
+          description: Trader credentials are missing or invalid. The authentication challenge has no response body.
+components:
+  schemas:
+    Leaderboard:
+      type: object
+      required: [entries]
+      additionalProperties: false
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/LeaderboardEntry'
+    LeaderboardEntry:
+      type: object
+      required: [traderName, totalPortfolioValue]
+      additionalProperties: false
+      properties:
+        traderName:
+          type: string
+          description: The Trader's display name.
+        totalPortfolioValue:
+          $ref: '#/components/schemas/MoneyAmount'
+  examples:
+    LeaderboardTradeRefresh:
+      summary: Refresh the leaderboard after a committed trade
+      description: Send this signal after every committed trade, including trades that leave all displayed totals unchanged.
+      value:
+        resources: [leaderboard]
+    LeaderboardValuationRefresh:
+      summary: Refresh the leaderboard when a valuation changes a displayed total
+      description: In SC-TRD-18, a pet valued at intrinsic value gains $10 and Trader A refetches the leaderboard immediately.
+      value:
+        resources: [leaderboard]
+x-workspace:
+  cap09Leaderboard:
+    refresh:
+      description: |
+        Send selector-only leaderboard signals to all authenticated Trader
+        connections. Publish after every committed trade and when a valuation
+        changes a displayed total, including at expiry. Other committed changes,
+        such as a new-supply purchase or a bid or listing change, also trigger a
+        signal when they change a displayed total. Moving cash between available
+        and locked balances alone leaves the total unchanged.
+      operation:
+        $ref: '#/paths/~1api~1v1~1refresh/get'
+      envelope:
+        $ref: '#/components/schemas/RefreshEnvelope'
+      examples:
+        - $ref: '#/components/examples/LeaderboardTradeRefresh'
+        - $ref: '#/components/examples/LeaderboardValuationRefresh'
