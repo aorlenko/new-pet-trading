@@ -1,0 +1,144 @@
+paths:
+  /api/v1/me/notifications:
+    get:
+      operationId: listMyNotifications
+      summary: Read the authenticated Trader's bid notifications
+      description: |
+        The Trader session identifies the feed owner. The request has no body,
+        filters, cursor, or Trader selector.
+
+        Load the feed on entry and refetch it after a notifications refresh
+        signal or after reconnecting to the authenticated refresh stream.
+      security:
+        - TraderSession: []
+      responses:
+        '200':
+          description: The authenticated Trader's notices, oldest first, or an empty list.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationList'
+              examples:
+                sellerBidAccepted:
+                  summary: Trader A's feed after accepting Trader B's bid
+                  value:
+                    notifications:
+                      - notificationId: n-06
+                        kind: bidReceived
+                        pet:
+                          petId: poodle-1
+                          breed: Poodle
+                        price: 50
+                        counterparty: Trader B
+                        message: Trader B bid $50 on your Poodle.
+                      - notificationId: n-08
+                        kind: bidAccepted
+                        pet:
+                          petId: poodle-1
+                          breed: Poodle
+                        price: 50
+                        counterparty: Trader B
+                        message: You accepted Trader B's $50 bid on your Poodle.
+                buyerBidAccepted:
+                  summary: Trader B's feed after their bid was accepted
+                  value:
+                    notifications:
+                      - notificationId: n-07
+                        kind: bidHighest
+                        pet:
+                          petId: poodle-1
+                          breed: Poodle
+                        price: 50
+                        counterparty: Trader A
+                        message: Your $50 bid on Trader A's Poodle is currently highest.
+                      - notificationId: n-09
+                        kind: bidAccepted
+                        pet:
+                          petId: poodle-1
+                          breed: Poodle
+                        price: 50
+                        counterparty: Trader A
+                        message: Trader A accepted your $50 bid on the Poodle.
+                buyerBidRejectedAfterDelisting:
+                  summary: Trader B's feed after Trader A delisted the pet
+                  value:
+                    notifications:
+                      - notificationId: n-10
+                        kind: bidHighest
+                        pet:
+                          petId: poodle-1
+                          breed: Poodle
+                        price: 40
+                        counterparty: Trader A
+                        message: Your $40 bid on Trader A's Poodle is currently highest.
+                      - notificationId: n-11
+                        kind: bidRejected
+                        pet:
+                          petId: poodle-1
+                          breed: Poodle
+                        price: 40
+                        counterparty: Trader A
+                        message: Your $40 bid on the Poodle was rejected because Trader A withdrew the listing.
+                empty:
+                  summary: The authenticated Trader has no notices
+                  value:
+                    notifications: []
+        '401':
+          description: The Trader session is missing or invalid. The response has no body.
+components:
+  schemas:
+    Notification:
+      type: object
+      additionalProperties: false
+      required: [notificationId, kind, pet, price, counterparty, message]
+      properties:
+        notificationId:
+          type: string
+          minLength: 1
+          description: Stable opaque identifier for this recipient's notice.
+        kind:
+          type: string
+          enum: [bidReceived, bidHighest, bidAccepted, bidRejected, bidWithdrawn, bidOutbid]
+          description: bidHighest confirms to a bidder that their bid became the highest.
+        pet:
+          type: object
+          additionalProperties: false
+          required: [petId, breed]
+          properties:
+            petId:
+              $ref: '#/components/schemas/BidNotificationDetails/properties/petId'
+            breed:
+              $ref: '#/components/schemas/BidNotificationDetails/properties/breedName'
+              minLength: 1
+              description: Breed name to display.
+        price:
+          $ref: '#/components/schemas/BidNotificationDetails/properties/price'
+          description: Price of the bid reported by the notice, in dollars.
+        counterparty:
+          $ref: '#/components/schemas/BidNotificationDetails/properties/counterpartyTraderName'
+          minLength: 1
+          description: Counterparty's display name.
+        message:
+          type: string
+          minLength: 1
+          description: Recipient-facing notice naming the pet, price, and counterparty.
+    NotificationList:
+      type: object
+      additionalProperties: false
+      required: [notifications]
+      properties:
+        notifications:
+          type: array
+          description: The recipient's notices in chronological order, oldest first. Entries with equal timestamps appear in insertion order.
+          items:
+            $ref: '#/components/schemas/Notification'
+  examples:
+    NotificationsRefresh:
+      summary: Refresh the recipient's private notification feed
+      description: |
+        Data for an SSE event named refresh, using the shared RefreshEnvelope.
+        Send it only to authenticated connections of each Trader whose feed
+        gained a notice, after the new entry is readable over HTTP. The
+        notifications selector requests a refetch of listMyNotifications.
+      value:
+        resources: [notifications]
