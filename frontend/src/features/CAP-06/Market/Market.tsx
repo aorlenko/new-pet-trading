@@ -2,8 +2,7 @@ import { useId, useState } from "react";
 import type { ResourceRead } from "../../CAP-01";
 import { WorkspaceRowActions } from "../../CAP-01/Workspace/contributions";
 import { useWorkspaceQuery } from "../../CAP-01/Workspace/session";
-import { PetLifecycleMetrics } from "../../CAP-03/Lifecycle/PetLifecycleMetrics";
-import type { PetLifecycle } from "../../CAP-03/Lifecycle/PetLifecycleMetrics";
+import { PetLifecycleMetrics, usePetLifecycle, type PetLifecycle } from "../../CAP-03";
 
 export interface MarketResponse {
   listings: readonly MarketListing[];
@@ -98,6 +97,7 @@ function SelectedAnalysis({ binding, row }: {
 }) {
   const { listingId, petId } = row.listing;
   const result = useWorkspaceQuery(binding, listingId);
+  const lifecycle = usePetLifecycle(petId);
   if (result.status === "unavailable") return <p>Pet analysis unavailable.</p>;
   if (result.status === "idle") return <p role="status">Loading pet analysis…</p>;
   if (result.status === "error") return <p role="alert">Could not load pet analysis.</p>;
@@ -105,16 +105,26 @@ function SelectedAnalysis({ binding, row }: {
 
   return (
     <>
-      <PetAnalysisDetails {...result.data} />
+      {lifecycle.status === "idle" && <p role="status">Loading pet lifecycle…</p>}
+      {lifecycle.status === "error" && <p role="alert">Could not load pet lifecycle.</p>}
+      <PetAnalysisDetails
+        {...result.data}
+        pet={lifecycle.status === "ready" ? lifecycle.data : undefined}
+        hideLifecycle={lifecycle.status === "idle" || lifecycle.status === "error"}
+      />
       <WorkspaceRowActions row={{ resource: "marketView", listingId, petId }} />
     </>
   );
 }
 
-export function PetAnalysisDetails({ pet, maintenanceCost }: PetAnalysis) {
+export function PetAnalysisDetails({ pet, maintenanceCost, hideLifecycle }: {
+  pet?: PetLifecycle | null;
+  maintenanceCost: number;
+  hideLifecycle?: boolean;
+}) {
   return (
     <>
-      <PetLifecycleMetrics lifecycle={pet} />
+      {!hideLifecycle && <PetLifecycleMetrics lifecycle={pet} />}
       <dl>
         <dt>Breed maintenance</dt>
         <dd>{dollars.format(maintenanceCost)}</dd>

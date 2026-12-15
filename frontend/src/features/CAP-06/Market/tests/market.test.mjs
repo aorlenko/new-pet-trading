@@ -29,11 +29,12 @@ function renderInWorkspace(Component, props) {
   );
 }
 
-test("discovers the market workspace view and gives an unavailable state without a binding", async () => {
+test("discovers the market workspace view with its live listings binding", async () => {
   const { default: feature } = await server.ssrLoadModule("/src/features/CAP-06/index.ts");
   const [view] = feature.traderWorkspace.views;
   assert.equal(view.resource, "marketView");
-  assert.equal(renderInWorkspace(view.Component), "<p>Market listings unavailable.</p>");
+  assert.match(renderInWorkspace(view.Component), /role="status">Loading market listings/);
+  assert.equal(renderInWorkspace(Market), "<p>Market listings unavailable.</p>");
 });
 
 test("shows loading before the listings binding resolves", () => {
