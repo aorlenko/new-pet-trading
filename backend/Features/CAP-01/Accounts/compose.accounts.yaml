@@ -1,0 +1,6 @@
+services:
+  backend:
+    environment:
+      Accounts__StartingCash__trader-a: "${TRADER_A_STARTING_CASH:-0}"
+      Accounts__StartingCash__trader-b: "${TRADER_B_STARTING_CASH:-0}"
+      Accounts__StartingCash__trader-c: "${TRADER_C_STARTING_CASH:-0}"
