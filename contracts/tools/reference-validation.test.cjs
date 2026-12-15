@@ -105,6 +105,77 @@ test("still rejects a dangling Link operationRef", (t) => {
     assert.match(result.stderr, /#\/components\/links\/Follow\/operationRef: unresolved reference/);
 });
 
+test("rejects a Link operationRef that points to a schema", (t) => {
+    const result = compose(t, linkFragment("#/components/schemas/Payload"));
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stderr, /#\/components\/links\/Follow\/operationRef: unresolved reference/);
+});
+
+const operationIdFragment = (target, secondOperation = "") => `
+paths:
+  /example:
+    get:
+      operationId: readExample
+      responses:
+        '200':
+          description: OK
+${secondOperation}
+components:
+  links:
+    Follow:
+      operationId: ${target}
+`;
+
+test("resolves a Link operationId to an operation", (t) => {
+    const result = compose(t, operationIdFragment("readExample"));
+    assert.equal(result.status, 0, result.stderr);
+});
+
+test("rejects a missing Link operationId", (t) => {
+    const result = compose(t, operationIdFragment("missing"));
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stderr, /#\/components\/links\/Follow\/operationId: unresolved operation ID/);
+});
+
+test("rejects an ambiguous Link operationId", (t) => {
+    const result = compose(t, operationIdFragment("readExample", `
+  /second:
+    get:
+      operationId: readExample
+      responses:
+        '200':
+          description: OK
+`));
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stderr, /#\/components\/links\/Follow\/operationId: ambiguous operation ID/);
+});
+
+test("indexes operations in reusable path items and callbacks", (t) => {
+    const result = compose(t, `
+components:
+  pathItems:
+    Example:
+      post:
+        responses:
+          '200':
+            description: OK
+        callbacks:
+          updated:
+            '{$request.body#/url}':
+              post:
+                operationId: update
+                responses:
+                  '200':
+                    description: OK
+  links:
+    ByPointer:
+      operationRef: '#/components/pathItems/Example/post/callbacks/updated/%7B$request.body%23~1url%7D/post'
+    ById:
+      operationId: update
+`);
+    assert.equal(result.status, 0, result.stderr);
+});
+
 test("resolves relative references to the assembled OpenAPI document", (t) => {
     const result = compose(t, `
 paths:
@@ -173,4 +244,48 @@ paths:
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.output, /x-route-version: ['"]?2026-12['"]?\r?\n/);
     assert.match(result.output, /\/example:\r?\n/);
+});
+
+test("preserves opaque extension values and validates similarly named components", (t) => {
+    const result = compose(t, `
+x-metadata:
+  $ref: '#/opaque-root'
+paths:
+  x-path-data:
+    - $ref: '#/opaque-path'
+  /example:
+    get:
+      x-operation-data:
+        operationRef: '#/opaque-operation'
+      responses:
+        x-response-data:
+          $ref: '#/opaque-response'
+        '200':
+          description: OK
+components:
+  x-revision: 3
+  x-data:
+    $ref: '#/opaque-component'
+  schemas:
+    x-schema:
+      $ref: '#/components/schemas/Payload'
+    Payload:
+      type: string
+`);
+    assert.equal(result.status, 0, result.stderr);
+    for (const value of ["root", "path", "operation", "response", "component"]) {
+        assert.ok(result.output.includes(`#/opaque-${value}`), result.output);
+    }
+    assert.match(result.output, /x-revision: 3/);
+});
+
+test("rejects unresolved refs in components with x-prefixed names", (t) => {
+    const result = compose(t, `
+components:
+  schemas:
+    x-schema:
+      $ref: '#/components/schemas/Missing'
+`);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stderr, /#\/components\/schemas\/x-schema\/\$ref: unresolved reference/);
 });

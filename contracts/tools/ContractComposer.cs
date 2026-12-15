@@ -13,8 +13,10 @@ internal static class ContractComposer
     private static readonly HashSet<string> NamedEntries =
     [
         "schemas", "parameters", "examples", "requestBodies", "headers",
-        "securitySchemes", "links", "callbacks", "pathItems", "content", "encoding", "mapping"
+        "securitySchemes", "content", "encoding", "mapping"
     ];
+    private static readonly HashSet<string> HttpMethods =
+        ["get", "put", "post", "delete", "options", "head", "patch", "trace"];
 
     private static readonly HashSet<string> LiteralFields =
         ["example", "value", "default", "enum", "const", "externalValue"];
@@ -167,8 +169,7 @@ internal static class ContractComposer
                 {
                     var name = RequireKey(group, file);
                     var groupLocation = $"{file} {section}/{name}";
-                    if (section == "paths" && name.StartsWith("x-", StringComparison.Ordinal) &&
-                        entries is not YamlMappingNode)
+                    if (name.StartsWith("x-", StringComparison.Ordinal) && entries is not YamlMappingNode)
                     {
                         AddEntry(target, group, entries, $"{file} {section}");
                         continue;
@@ -269,7 +270,14 @@ internal static class ContractComposer
     {
         OpenApi,
         NamedEntries,
+        Paths,
+        NamedPathItems,
+        PathItem,
+        Operation,
+        NamedCallbacks,
+        Callback,
         Response,
+        Responses,
         NamedResponses,
         Link,
         NamedLinks,
@@ -284,6 +292,9 @@ internal static class ContractComposer
         var resources = new Dictionary<Uri, SchemaResource> { [document.Uri] = document };
         var references = new List<(SchemaResource Resource, string Reference, string Location)>();
         var discriminators = new List<(YamlNode Value, string Location)>();
+        var operationPointers = new HashSet<string>(StringComparer.Ordinal);
+        var operationIds = new Dictionary<string, int>(StringComparer.Ordinal);
+        var links = new List<(string Field, YamlNode Target, string Location)>();
         // Index every resource and anchor before checking references, which can point forward across fragments.
         CollectReferences(root, "#", document, ReferenceContext.OpenApi);
 
@@ -298,6 +309,31 @@ internal static class ContractComposer
         foreach (var (value, location) in discriminators)
         {
             ValidateDiscriminatorMapping(resources, document, value, location);
+        }
+
+        foreach (var (field, value, location) in links)
+        {
+            var target = (value as YamlScalarNode)?.Value;
+            if (field == "operationRef")
+            {
+                if (target is null ||
+                    !TryResolveResourceUri(document.Uri, target, out var uri, out var fragment) ||
+                    uri != document.Uri || !operationPointers.Contains(Uri.UnescapeDataString(fragment)))
+                {
+                    throw new InvalidDataException(
+                        $"{location}: unresolved reference '{target ?? value.NodeType.ToString()}' to an Operation Object.");
+                }
+            }
+            else
+            {
+                var count = string.IsNullOrEmpty(target) ? 0 : operationIds.GetValueOrDefault(target);
+                if (count != 1)
+                {
+                    var reason = count == 0 ? "unresolved" : "ambiguous";
+                    throw new InvalidDataException(
+                        $"{location}: {reason} operation ID '{target ?? value.NodeType.ToString()}'.");
+                }
+            }
         }
 
         void CollectReferences(
@@ -323,6 +359,15 @@ internal static class ContractComposer
             {
                 resource = RegisterSchemaResource(resources, resource, mapping, location);
             }
+            else if (context == ReferenceContext.Operation)
+            {
+                operationPointers.Add(location[1..]);
+                if (TryGetEntry(mapping, new YamlScalarNode("operationId"), out var id) &&
+                    id is YamlScalarNode { Value: { Length: > 0 } operationId })
+                {
+                    operationIds[operationId] = operationIds.GetValueOrDefault(operationId) + 1;
+                }
+            }
 
             foreach (var (key, value) in mapping.Children)
             {
@@ -331,6 +376,9 @@ internal static class ContractComposer
                 var entryContext = context switch
                 {
                     ReferenceContext.NamedEntries => ReferenceContext.OpenApi,
+                    ReferenceContext.Paths when name.StartsWith('/') => ReferenceContext.PathItem,
+                    ReferenceContext.NamedPathItems => ReferenceContext.PathItem,
+                    ReferenceContext.NamedCallbacks => ReferenceContext.Callback,
                     ReferenceContext.NamedResponses => ReferenceContext.Response,
                     ReferenceContext.NamedLinks => ReferenceContext.Link,
                     ReferenceContext.NamedSchemas => ReferenceContext.Schema,
@@ -339,6 +387,18 @@ internal static class ContractComposer
                 if (entryContext is { } entry)
                 {
                     CollectReferences(value, childLocation, resource, entry);
+                    continue;
+                }
+
+                if (context != ReferenceContext.WorkspaceMetadata &&
+                    childLocation != "#/x-workspace" && name.StartsWith("x-", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (context == ReferenceContext.Link && name is ("operationRef" or "operationId"))
+                {
+                    links.Add((name, value, childLocation));
                     continue;
                 }
 
@@ -353,7 +413,7 @@ internal static class ContractComposer
                     continue;
                 }
 
-                if (name is ("$ref" or "operationRef"))
+                if (name == "$ref" || (context == ReferenceContext.WorkspaceMetadata && name == "operationRef"))
                 {
                     var reference = (value as YamlScalarNode)?.Value;
                     if (reference is null || !ResolvesDocumentPointer(document, reference))
@@ -376,11 +436,19 @@ internal static class ContractComposer
                     ReferenceContext.Schema when SubschemaFields.Contains(name) => ReferenceContext.Schema,
                     ReferenceContext.Schema => (ReferenceContext?)null,
                     ReferenceContext.Link when name is "requestBody" or "parameters" => null,
+                    ReferenceContext.PathItem when HttpMethods.Contains(name) => ReferenceContext.Operation,
+                    ReferenceContext.Callback => ReferenceContext.PathItem,
+                    ReferenceContext.Responses => ReferenceContext.Response,
                     _ when LiteralFields.Contains(name) => null,
                     _ when childLocation == "#/x-workspace" => ReferenceContext.WorkspaceMetadata,
+                    _ when childLocation == "#/paths" => ReferenceContext.Paths,
+                    _ when childLocation is "#/webhooks" or "#/components/pathItems" => ReferenceContext.NamedPathItems,
                     _ when childLocation == "#/components/schemas" => ReferenceContext.NamedSchemas,
+                    _ when childLocation == "#/components/responses" => ReferenceContext.NamedResponses,
+                    _ when childLocation == "#/components/callbacks" => ReferenceContext.NamedCallbacks,
+                    ReferenceContext.Operation when name == "callbacks" => ReferenceContext.NamedCallbacks,
                     _ when name == "schema" => ReferenceContext.Schema,
-                    _ when name == "responses" => ReferenceContext.NamedResponses,
+                    ReferenceContext.Operation when name == "responses" => ReferenceContext.Responses,
                     ReferenceContext.Response when name == "links" => ReferenceContext.NamedLinks,
                     _ when childLocation == "#/components/links" => ReferenceContext.NamedLinks,
                     _ when NamedEntries.Contains(name) => ReferenceContext.NamedEntries,
