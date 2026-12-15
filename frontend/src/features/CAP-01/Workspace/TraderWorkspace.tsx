@@ -1,0 +1,191 @@
+import { useEffect, useRef, useState } from "react";
+import type { FormEvent } from "react";
+import { getCurrentTrader, signIn, signOut } from "../../../identity/client";
+import type { TraderIdentity } from "../../../identity/client";
+import { refreshSubscription } from "../../../refresh/subscription";
+import type { RefreshResource } from "../../../refresh/subscription";
+import { WorkspaceActionProvider } from "./contributions";
+import type { TraderWorkspaceRegistration, WorkspaceView } from "./contributions";
+import { WorkspaceSessionContext } from "./session";
+import type { WorkspaceSession } from "./session";
+import "./workspace.css";
+
+const traders = [
+  { traderId: "trader-a", displayName: "Trader A" },
+  { traderId: "trader-b", displayName: "Trader B" },
+  { traderId: "trader-c", displayName: "Trader C" },
+] as const;
+
+const sections: readonly { resource: RefreshResource; title: string }[] = [
+  { resource: "newSupply", title: "Breed dictionary and buying" },
+  { resource: "marketView", title: "Market listings" },
+  { resource: "traderPanel", title: "Cash and owner inventory" },
+  { resource: "ownBids", title: "My bids" },
+  { resource: "sellerActiveBid", title: "Bids on my listings" },
+  { resource: "petAnalysis", title: "Pet fundamentals" },
+  { resource: "petLifecycle", title: "Pet lifecycle" },
+  { resource: "notifications", title: "Notifications" },
+  { resource: "leaderboard", title: "Leaderboard" },
+];
+
+export function createTraderWorkspace(registrations: readonly TraderWorkspaceRegistration[]) {
+  const views = registrations.flatMap(registration => registration.views ?? []);
+  const actions = registrations.flatMap(registration => registration.rowActions ?? []);
+
+  return function TraderWorkspace() {
+    const [selected, setSelected] = useState<TraderIdentity>(traders[0]);
+    const [session, setSession] = useState<WorkspaceSession | null>(null);
+    const [busy, setBusy] = useState(true);
+    const [error, setError] = useState("");
+    const [signOutFailed, setSignOutFailed] = useState(false);
+    const pending = useRef<AbortController | null>(null);
+    const lifetime = useRef<AbortController | null>(null);
+
+    function activate(trader: TraderIdentity) {
+      lifetime.current = new AbortController();
+      refreshSubscription.setTrader(trader);
+      setSelected(trader);
+      setSession({ trader, signal: lifetime.current.signal });
+    }
+
+    useEffect(() => {
+      const request = new AbortController();
+      pending.current = request;
+
+      async function restoreSession() {
+        try {
+          const trader = await getCurrentTrader(request.signal);
+          if (!request.signal.aborted && trader) activate(trader);
+        } catch {
+          if (!request.signal.aborted) setError("Could not check the current sign-in.");
+        } finally {
+          if (!request.signal.aborted) {
+            pending.current = null;
+            setBusy(false);
+          }
+        }
+      }
+
+      void restoreSession();
+      return () => {
+        pending.current?.abort();
+        pending.current = null;
+        lifetime.current?.abort();
+        refreshSubscription.setTrader(null);
+      };
+    }, []);
+
+    async function changeSession(target: TraderIdentity, password?: string) {
+      if (pending.current) return;
+
+      const request = new AbortController();
+      pending.current = request;
+      lifetime.current?.abort();
+      refreshSubscription.setTrader(null);
+      setSession(null);
+      setSelected(target);
+      setError("");
+      setSignOutFailed(false);
+      setBusy(true);
+
+      try {
+        if (password === undefined) {
+          await signOut();
+        } else {
+          const trader = await signIn({ username: target.traderId, password }, request.signal);
+          if (request.signal.aborted) return;
+          if (trader) activate(trader);
+          else setError("The password did not match this Trader.");
+        }
+      } catch {
+        if (!request.signal.aborted) {
+          setError(password === undefined ? "Could not end the session." : "Could not sign in.");
+          setSignOutFailed(password === undefined);
+        }
+      } finally {
+        if (!request.signal.aborted) {
+          pending.current = null;
+          setBusy(false);
+        }
+      }
+    }
+
+    function selectTrader(trader: TraderIdentity) {
+      if (session && trader.traderId !== session.trader.traderId) {
+        void changeSession(trader);
+      } else {
+        setSelected(trader);
+        setError("");
+      }
+    }
+
+    function submit(event: FormEvent<HTMLFormElement>) {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const password = String(new FormData(form).get("password") ?? "");
+      form.reset();
+      void changeSession(selected, password);
+    }
+
+    return (
+      <div className="trader-workspace">
+        <nav className="trader-workspace__accounts" aria-label="Trader accounts">
+          {traders.map(trader => (
+            <button type="button" key={trader.traderId} disabled={busy}
+              aria-pressed={trader.traderId === selected.traderId}
+              onClick={() => selectTrader(trader)}>
+              {trader.displayName}
+            </button>
+          ))}
+        </nav>
+        <section aria-labelledby="trader-workspace-title">
+          <div className="trader-workspace__heading">
+            <h2 id="trader-workspace-title">{selected.displayName} workspace</h2>
+            {session && (
+              <button type="button" onClick={() => void changeSession(selected)}>Sign out</button>
+            )}
+          </div>
+          {error && <p role="alert">{error}</p>}
+          {busy && <p role="status">Updating Trader session…</p>}
+          {signOutFailed && !busy && (
+            <button type="button" onClick={() => void changeSession(selected)}>Retry sign-out</button>
+          )}
+          {!busy && !session && !signOutFailed && (
+            <form className="trader-workspace__sign-in" key={selected.traderId} onSubmit={submit}>
+              <label>
+                Password
+                <input type="password" name="password" autoComplete="current-password" required />
+              </label>
+              <button type="submit">Sign in</button>
+            </form>
+          )}
+          {session && (
+            <WorkspaceSessionContext.Provider key={session.trader.traderId} value={session}>
+              <WorkspaceActionProvider actions={actions}>
+                <WorkspaceSections views={views} />
+              </WorkspaceActionProvider>
+            </WorkspaceSessionContext.Provider>
+          )}
+        </section>
+      </div>
+    );
+  };
+}
+
+function WorkspaceSections({ views }: { views: readonly WorkspaceView[] }) {
+  return (
+    <div className="trader-workspace__sections">
+      {sections.map(({ resource, title }) => {
+        const registered = views.filter(view => view.resource === resource);
+        return (
+          <section aria-labelledby={`trader-workspace-${resource}`} key={resource}>
+            <h3 id={`trader-workspace-${resource}`}>{title}</h3>
+            {registered.length === 0
+              ? <p>Unavailable</p>
+              : registered.map(({ id, Component }) => <Component key={id} />)}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
