@@ -1,0 +1,63 @@
+.trader-workspace {
+  max-width: 76rem;
+  margin: 0 auto;
+  padding: clamp(1rem, 3vw, 2rem);
+  color: #172a26;
+  font: 1rem/1.5 system-ui, sans-serif;
+}
+
+.trader-workspace__accounts,
+.trader-workspace__heading,
+.trader-workspace__sign-in {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.trader-workspace__heading {
+  justify-content: space-between;
+}
+
+.trader-workspace__sign-in {
+  align-items: flex-end;
+}
+
+.trader-workspace__sign-in label {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.trader-workspace button,
+.trader-workspace input {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #6b837a;
+  border-radius: 0.35rem;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+
+.trader-workspace button[aria-pressed="true"],
+.trader-workspace button[type="submit"] {
+  background: #214e42;
+  color: #fff;
+}
+
+.trader-workspace__sections {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: 1rem;
+}
+
+.trader-workspace__sections > section {
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid #d5e0dc;
+  border-radius: 0.5rem;
+  background: #f5f8f6;
+}
+
+.trader-workspace__sections > section > h3 {
+  margin-top: 0;
+}

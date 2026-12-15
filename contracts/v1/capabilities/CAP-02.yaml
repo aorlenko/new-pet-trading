@@ -1,0 +1,741 @@
+paths:
+  /api/v1/pet-dictionary:
+    get:
+      operationId: getPetDictionary
+      summary: Read the pet dictionary
+      description: Read the 20 published breed definitions, including the Poodle parameters used in SC-TRD-17.
+      security:
+        - {TraderSession: []}
+      responses:
+        '200':
+          description: The read-only pet dictionary.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PetDictionary'
+              examples:
+                publishedBreeds:
+                  summary: Published breed definitions
+                  value:
+                    breeds:
+                      - breedId: labrador
+                        type: Dog
+                        breed: Labrador
+                        lifespanYears: 12
+                        startingDesirability: 8
+                        maintenanceCost: 5
+                        startingHealthPercent: 100
+                        startingAgeYears: 0
+                        fixedRetailPrice: 100
+                      - breedId: beagle
+                        type: Dog
+                        breed: Beagle
+                        lifespanYears: 13
+                        startingDesirability: 7
+                        maintenanceCost: 4
+                        startingHealthPercent: 100
+                        startingAgeYears: 0
+                        fixedRetailPrice: 90
+                      - breedId: poodle
+                        type: Dog
+                        breed: Poodle
+                        lifespanYears: 14
+                        startingDesirability: 9
+                        maintenanceCost: 6
+                        startingHealthPercent: 100
+                        startingAgeYears: 0
+                        fixedRetailPrice: 110
+                      - breedId: bulldog
+                        type: Dog
+                        breed: Bulldog
+                        lifespanYears: 10
+                        startingDesirability: 6
+                        maintenanceCost: 7
+                        startingHealthPercent: 100
+                        startingAgeYears: 0
+                        fixedRetailPrice: 80
+                      - breedId: pit-bull
+                        type: Dog
+                        breed: Pit Bull
+                        lifespanYears: 11
+                        startingDesirability: 5
+                        maintenanceCost: 5
+                        startingHealthPercent: 100
+                        startingAgeYears: 0
+                        fixedRetailPrice: 70
+                      - breedId: siamese
+                        type: Cat
+                        breed: Siamese
+                        lifespanYears: 15
+                        startingDesirability: 9
+                        maintenanceCost: 4
+                        startingHealthPercent: 100
+                        startingAgeYears: 0
+                        fixedRetailPrice: 90
+                      - breedId: persian
+                        type: Cat
+                        breed: Persian
+                        lifespanYears: 14
+                        startingDesirability: 8
+                        maintenanceCost: 6
+                        startingHealthPercent: 100
+                        startingAgeYears: 0
+                        fixedRetailPrice: 85
+                      - breedId: maine-coon
+                        type: Cat
+                        breed: Maine Coon
+                        lifespanYears: 16
+                        startingDesirability: 7
+                        maintenanceCost: 5
+                        startingHealthPercent: 100
+                        startingAgeYears: 0
+                        fixedRetailPrice: 80
+                      - breedId: bengal
+                        type: Cat
+                        breed: Bengal
+                        lifespanYears: 12
+                        startingDesirability: 6
+                        maintenanceCost: 5
+                        startingHealthPercent: 100
+                        startingAgeYears: 0
+                        fixedRetailPrice: 75
+                      - breedId: sphynx
+                        type: Cat
+                        breed: Sphynx
+                        lifespanYears: 13
+                        startingDesirability: 5
+                        maintenanceCost: 7
+                        startingHealthPercent: 100
+                        startingAgeYears: 0
+                        fixedRetailPrice: 70
+                      - breedId: parakeet
+                        type: Bird
+                        breed: Parakeet
+                        lifespanYears: 8
+                        startingDesirability: 7
+                        maintenanceCost: 3
+                        startingHealthPercent: 100
+                        startingAgeYears: 0
+                        fixedRetailPrice: 25
+                      - breedId: canary
+                        type: Bird
+                        breed: Canary
+                        lifespanYears: 10
+                        startingDesirability: 6
+                        maintenanceCost: 2
+                        startingHealthPercent: 100
+                        startingAgeYears: 0
+                        fixedRetailPrice: 20
+                      - breedId: cockatiel
+                        type: Bird
+                        breed: Cockatiel
+                        lifespanYears: 12
+                        startingDesirability: 8
+                        maintenanceCost: 3
+                        startingHealthPercent: 100
+                        startingAgeYears: 0
+                        fixedRetailPrice: 30
+                      - breedId: macaw
+                        type: Bird
+                        breed: Macaw
+                        lifespanYears: 50
+                        startingDesirability: 9
+                        maintenanceCost: 8
+                        startingHealthPercent: 100
+                        startingAgeYears: 0
+                        fixedRetailPrice: 120
+                      - breedId: lovebird
+                        type: Bird
+                        breed: Lovebird
+                        lifespanYears: 15
+                        startingDesirability: 5
+                        maintenanceCost: 3
+                        startingHealthPercent: 100
+                        startingAgeYears: 0
+                        fixedRetailPrice: 15
+                      - breedId: goldfish
+                        type: Fish
+                        breed: Goldfish
+                        lifespanYears: 10
+                        startingDesirability: 5
+                        maintenanceCost: 2
+                        startingHealthPercent: 100
+                        startingAgeYears: 0
+                        fixedRetailPrice: 5
+                      - breedId: betta
+                        type: Fish
+                        breed: Betta
+                        lifespanYears: 5
+                        startingDesirability: 6
+                        maintenanceCost: 1
+                        startingHealthPercent: 100
+                        startingAgeYears: 0
+                        fixedRetailPrice: 6
+                      - breedId: guppy
+                        type: Fish
+                        breed: Guppy
+                        lifespanYears: 3
+                        startingDesirability: 4
+                        maintenanceCost: 1
+                        startingHealthPercent: 100
+                        startingAgeYears: 0
+                        fixedRetailPrice: 4
+                      - breedId: angelfish
+                        type: Fish
+                        breed: Angelfish
+                        lifespanYears: 8
+                        startingDesirability: 7
+                        maintenanceCost: 2
+                        startingHealthPercent: 100
+                        startingAgeYears: 0
+                        fixedRetailPrice: 8
+                      - breedId: clownfish
+                        type: Fish
+                        breed: Clownfish
+                        lifespanYears: 6
+                        startingDesirability: 8
+                        maintenanceCost: 3
+                        startingHealthPercent: 100
+                        startingAgeYears: 0
+                        fixedRetailPrice: 10
+        '401':
+          description: Trader credentials are missing or invalid. No resource data is returned.
+  /api/v1/new-supply:
+    get:
+      operationId: getNewSupply
+      summary: Read remaining new supply
+      description: Read current stock for the workspace and Market View. Each breed starts at three once and its
+        remaining count persists across restarts.
+      security:
+        - {TraderSession: []}
+      responses:
+        '200':
+          description: Remaining new supply for all published breeds.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NewSupply'
+              examples:
+                beforePurchase:
+                  summary: SC-TRD-01 before purchase
+                  value:
+                    supplies:
+                      - {breedId: labrador, breed: Labrador, newSupplyCount: 3}
+                      - {breedId: beagle, breed: Beagle, newSupplyCount: 3}
+                      - {breedId: poodle, breed: Poodle, newSupplyCount: 3}
+                      - {breedId: bulldog, breed: Bulldog, newSupplyCount: 3}
+                      - {breedId: pit-bull, breed: Pit Bull, newSupplyCount: 3}
+                      - {breedId: siamese, breed: Siamese, newSupplyCount: 3}
+                      - {breedId: persian, breed: Persian, newSupplyCount: 3}
+                      - {breedId: maine-coon, breed: Maine Coon, newSupplyCount: 3}
+                      - {breedId: bengal, breed: Bengal, newSupplyCount: 3}
+                      - {breedId: sphynx, breed: Sphynx, newSupplyCount: 3}
+                      - {breedId: parakeet, breed: Parakeet, newSupplyCount: 3}
+                      - {breedId: canary, breed: Canary, newSupplyCount: 3}
+                      - {breedId: cockatiel, breed: Cockatiel, newSupplyCount: 3}
+                      - {breedId: macaw, breed: Macaw, newSupplyCount: 3}
+                      - {breedId: lovebird, breed: Lovebird, newSupplyCount: 3}
+                      - {breedId: goldfish, breed: Goldfish, newSupplyCount: 3}
+                      - {breedId: betta, breed: Betta, newSupplyCount: 3}
+                      - {breedId: guppy, breed: Guppy, newSupplyCount: 3}
+                      - {breedId: angelfish, breed: Angelfish, newSupplyCount: 3}
+                      - {breedId: clownfish, breed: Clownfish, newSupplyCount: 3}
+                afterPurchase:
+                  summary: SC-TRD-01 after two Labradors are bought
+                  value:
+                    supplies:
+                      - {breedId: labrador, breed: Labrador, newSupplyCount: 1}
+                      - {breedId: beagle, breed: Beagle, newSupplyCount: 3}
+                      - {breedId: poodle, breed: Poodle, newSupplyCount: 3}
+                      - {breedId: bulldog, breed: Bulldog, newSupplyCount: 3}
+                      - {breedId: pit-bull, breed: Pit Bull, newSupplyCount: 3}
+                      - {breedId: siamese, breed: Siamese, newSupplyCount: 3}
+                      - {breedId: persian, breed: Persian, newSupplyCount: 3}
+                      - {breedId: maine-coon, breed: Maine Coon, newSupplyCount: 3}
+                      - {breedId: bengal, breed: Bengal, newSupplyCount: 3}
+                      - {breedId: sphynx, breed: Sphynx, newSupplyCount: 3}
+                      - {breedId: parakeet, breed: Parakeet, newSupplyCount: 3}
+                      - {breedId: canary, breed: Canary, newSupplyCount: 3}
+                      - {breedId: cockatiel, breed: Cockatiel, newSupplyCount: 3}
+                      - {breedId: macaw, breed: Macaw, newSupplyCount: 3}
+                      - {breedId: lovebird, breed: Lovebird, newSupplyCount: 3}
+                      - {breedId: goldfish, breed: Goldfish, newSupplyCount: 3}
+                      - {breedId: betta, breed: Betta, newSupplyCount: 3}
+                      - {breedId: guppy, breed: Guppy, newSupplyCount: 3}
+                      - {breedId: angelfish, breed: Angelfish, newSupplyCount: 3}
+                      - {breedId: clownfish, breed: Clownfish, newSupplyCount: 3}
+                afterStockDepleted:
+                  summary: SC-TRD-02 after the last Labrador is bought
+                  value:
+                    supplies:
+                      - {breedId: labrador, breed: Labrador, newSupplyCount: 0}
+                      - {breedId: beagle, breed: Beagle, newSupplyCount: 3}
+                      - {breedId: poodle, breed: Poodle, newSupplyCount: 3}
+                      - {breedId: bulldog, breed: Bulldog, newSupplyCount: 3}
+                      - {breedId: pit-bull, breed: Pit Bull, newSupplyCount: 3}
+                      - {breedId: siamese, breed: Siamese, newSupplyCount: 3}
+                      - {breedId: persian, breed: Persian, newSupplyCount: 3}
+                      - {breedId: maine-coon, breed: Maine Coon, newSupplyCount: 3}
+                      - {breedId: bengal, breed: Bengal, newSupplyCount: 3}
+                      - {breedId: sphynx, breed: Sphynx, newSupplyCount: 3}
+                      - {breedId: parakeet, breed: Parakeet, newSupplyCount: 3}
+                      - {breedId: canary, breed: Canary, newSupplyCount: 3}
+                      - {breedId: cockatiel, breed: Cockatiel, newSupplyCount: 3}
+                      - {breedId: macaw, breed: Macaw, newSupplyCount: 3}
+                      - {breedId: lovebird, breed: Lovebird, newSupplyCount: 3}
+                      - {breedId: goldfish, breed: Goldfish, newSupplyCount: 3}
+                      - {breedId: betta, breed: Betta, newSupplyCount: 3}
+                      - {breedId: guppy, breed: Guppy, newSupplyCount: 3}
+                      - {breedId: angelfish, breed: Angelfish, newSupplyCount: 3}
+                      - {breedId: clownfish, breed: Clownfish, newSupplyCount: 3}
+        '401':
+          description: Trader credentials are missing or invalid. No resource data is returned.
+  /api/v1/new-pet-purchases:
+    post:
+      operationId: purchaseNewPets
+      summary: Buy new pets for the authenticated Trader
+      description: |
+        Price the batch from the published fixed retail prices. Aggregate duplicate breed lines
+        and recheck stock and unlocked cash against current committed state under contention.
+        In one transaction, deduct cash, reduce stock for the purchased breeds, and add individually
+        identified pets to the authenticated Trader's inventory. Each pet starts at age zero and full
+        health with its breed's starting desirability and joins the valuation lifecycle.
+        A refused batch leaves cash, supply, inventory and trade history unchanged and emits no refresh.
+      security:
+        - {TraderSession: []}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewPetPurchaseRequest'
+            examples:
+              twoLabradors:
+                summary: SC-TRD-01 request two Labradors by published name
+                value:
+                  lines:
+                    - breed: Labrador
+                      quantity: 2
+              lastLabrador:
+                summary: SC-TRD-02 request one Labrador
+                value:
+                  lines:
+                    - breed: Labrador
+                      quantity: 1
+      responses:
+        '200':
+          description: Committed purchase snapshot returned only to the purchaser. Use the returned pet IDs for
+            subsequent lifecycle reads.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NewPetPurchaseResult'
+              examples:
+                twoLabradors:
+                  summary: SC-TRD-01 two Labradors from initial stock of three
+                  description: The purchaser has $300 available, pays $100 per Labrador, and has $100 available
+                    after commit. Labrador stock falls to one and Beagle stock stays at three, as shown by getNewSupply.
+                  value:
+                    totalRetailPrice: 200
+                    availableCash: 100
+                    pets:
+                      - petId: labrador-1
+                        breed: Labrador
+                        ageYears: 0
+                        healthPercent: 100
+                        desirability: 8
+                        intrinsicValue: 80
+                        mostRecentSecondaryMarketTradePrice: null
+                      - petId: labrador-2
+                        breed: Labrador
+                        ageYears: 0
+                        healthPercent: 100
+                        desirability: 8
+                        intrinsicValue: 80
+                        mostRecentSecondaryMarketTradePrice: null
+                    supplies:
+                      - {breedId: labrador, breed: Labrador, newSupplyCount: 1}
+                lastLabrador:
+                  summary: SC-TRD-02 purchase of the last Labrador
+                  value:
+                    totalRetailPrice: 100
+                    availableCash: 0
+                    pets:
+                      - petId: labrador-3
+                        breed: Labrador
+                        ageYears: 0
+                        healthPercent: 100
+                        desirability: 8
+                        intrinsicValue: 80
+                        mostRecentSecondaryMarketTradePrice: null
+                    supplies:
+                      - {breedId: labrador, breed: Labrador, newSupplyCount: 0}
+        '400':
+          description: Malformed or invalid input, including a missing or empty batch, unknown breed, or non-positive
+            or non-integer quantity.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NewPetPurchaseInvalidRequest'
+              examples:
+                invalidRequest:
+                  summary: The batch input is invalid
+                  value:
+                    code: invalid_request
+        '409':
+          description: The authenticated Trader's available cash, current stock for at least one breed, or both
+            cannot fulfil the complete batch. Stock shortfalls enumerate each affected breed and its combined requested
+            quantity.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NewPetPurchaseConflict'
+              examples:
+                insufficientCash:
+                  summary: SC-TRD-03 insufficient available cash
+                  value:
+                    code: insufficient_available_cash
+                    availableCash: 199
+                    totalRetailPrice: 200
+                insufficientSupply:
+                  summary: SC-TRD-03 insufficient Labrador supply
+                  value:
+                    code: insufficient_new_supply
+                    shortfalls:
+                      - breed: Labrador
+                        requestedQuantity: 2
+                        newSupplyCount: 1
+                insufficientCashAndSupply:
+                  summary: SC-TRD-03 insufficient available cash and Labrador supply
+                  value:
+                    code: insufficient_new_supply_and_available_cash
+                    availableCash: 199
+                    totalRetailPrice: 200
+                    shortfalls:
+                      - breed: Labrador
+                        requestedQuantity: 2
+                        newSupplyCount: 1
+        '401':
+          description: Trader credentials are missing or invalid. No resource data is returned.
+components:
+  schemas:
+    BreedName:
+      type: string
+      enum:
+        - Labrador
+        - Beagle
+        - Poodle
+        - Bulldog
+        - Pit Bull
+        - Siamese
+        - Persian
+        - Maine Coon
+        - Bengal
+        - Sphynx
+        - Parakeet
+        - Canary
+        - Cockatiel
+        - Macaw
+        - Lovebird
+        - Goldfish
+        - Betta
+        - Guppy
+        - Angelfish
+        - Clownfish
+      description: Published breed name in the read-only pet dictionary.
+    Breed:
+      type: object
+      description: Published, read-only breed definition.
+      required: [breedId, type, breed, lifespanYears, startingDesirability, maintenanceCost, startingHealthPercent,
+        startingAgeYears, fixedRetailPrice]
+      properties:
+        breedId:
+          type: string
+          minLength: 1
+          description: Stable identifier of the read-only breed in the pet dictionary.
+        type:
+          type: string
+          enum: [Dog, Cat, Bird, Fish]
+        breed:
+          $ref: '#/components/schemas/BreedName'
+        lifespanYears:
+          type: integer
+          minimum: 1
+        startingDesirability:
+          type: integer
+          minimum: 1
+          maximum: 10
+        maintenanceCost:
+          $ref: '#/components/schemas/MoneyAmount'
+          description: Published breed maintenance cost. Amount in dollars.
+        startingHealthPercent:
+          type: integer
+          enum: [100]
+        startingAgeYears:
+          type: integer
+          enum: [0]
+        fixedRetailPrice:
+          $ref: '#/components/schemas/MoneyAmount'
+          description: Fixed retail price and intrinsic formula Base Value. Amount in dollars.
+    BreedSupply:
+      type: object
+      description: Mutable stock count kept separately from the breed definition.
+      required: [breedId, breed, newSupplyCount]
+      properties:
+        breedId:
+          type: string
+          minLength: 1
+          description: Stable identifier of the read-only breed in the pet dictionary.
+        breed:
+          $ref: '#/components/schemas/BreedName'
+        newSupplyCount:
+          type: integer
+          minimum: 0
+          maximum: 3
+          description: Remaining new supply for this breed. The initial count is 3.
+    PetDictionary:
+      type: object
+      description: Exactly five entries per Type and one entry per published breed.
+      required: [breeds]
+      properties:
+        breeds:
+          type: array
+          items:
+            $ref: '#/components/schemas/Breed'
+          minItems: 20
+          maxItems: 20
+    NewSupply:
+      type: object
+      description: Exactly one count for every published breed, including breeds at zero stock.
+      required: [supplies]
+      properties:
+        supplies:
+          type: array
+          items:
+            $ref: '#/components/schemas/BreedSupply'
+          minItems: 20
+          maxItems: 20
+    NewPetPurchaseRequest:
+      type: object
+      description: If a breed occurs on multiple lines, sum its quantities before comparing with stock and pricing
+        the batch.
+      required: [lines]
+      properties:
+        lines:
+          type: array
+          items:
+            type: object
+            required: [breed, quantity]
+            properties:
+              breed:
+                $ref: '#/components/schemas/BreedName'
+              quantity:
+                type: integer
+                minimum: 1
+            additionalProperties: false
+          minItems: 1
+      additionalProperties: false
+    NewPetPurchaseResult:
+      type: object
+      description: One independently tracked Pet per unit and the updated stock of each purchased breed. Cash and
+        pets are visible only to the purchaser.
+      required: [totalRetailPrice, availableCash, pets, supplies]
+      properties:
+        totalRetailPrice:
+          $ref: '#/components/schemas/MoneyAmount'
+          description: Combined fixed retail prices charged. Amount in dollars.
+        availableCash:
+          $ref: '#/components/schemas/MoneyAmount'
+          description: Purchasing Trader's remaining unlocked cash. Amount in dollars.
+        pets:
+          type: array
+          items:
+            type: object
+            description: State of one newly created pet at purchase commit, using the same stable petId as the lifecycle
+              read.
+            required: [petId, breed, ageYears, healthPercent, desirability, intrinsicValue, mostRecentSecondaryMarketTradePrice]
+            properties:
+              petId:
+                type: string
+                minLength: 1
+                description: Stable identifier of the newly created Pet.
+              breed:
+                $ref: '#/components/schemas/BreedName'
+              ageYears:
+                type: number
+                enum: [0]
+              healthPercent:
+                type: number
+                enum: [100]
+              desirability:
+                type: number
+                minimum: 1
+                maximum: 10
+                description: Breed's starting desirability.
+              intrinsicValue:
+                $ref: '#/components/schemas/MoneyAmount'
+                description: Starting value from the intrinsic value formula. Amount in dollars.
+              mostRecentSecondaryMarketTradePrice:
+                type: 'null'
+                description: An initial retail purchase leaves the pet without secondary-market trade history.
+          minItems: 1
+        supplies:
+          type: array
+          items:
+            $ref: '#/components/schemas/BreedSupply'
+          minItems: 1
+    NewPetPurchaseInvalidRequest:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+          enum: [invalid_request]
+    NewPetPurchaseConflict:
+      oneOf:
+        - type: object
+          required: [code, shortfalls]
+          properties:
+            code:
+              type: string
+              enum: [insufficient_new_supply]
+            shortfalls:
+              $ref: '#/components/schemas/NewPetSupplyShortfalls'
+        - type: object
+          required: [code, availableCash, totalRetailPrice]
+          properties:
+            code:
+              type: string
+              enum: [insufficient_available_cash]
+            availableCash:
+              $ref: '#/components/schemas/MoneyAmount'
+              description: Purchasing Trader's current unlocked cash. Amount in dollars.
+            totalRetailPrice:
+              $ref: '#/components/schemas/MoneyAmount'
+              description: Combined price of the requested batch. Amount in dollars.
+        - type: object
+          required: [code, shortfalls, availableCash, totalRetailPrice]
+          properties:
+            code:
+              type: string
+              enum: [insufficient_new_supply_and_available_cash]
+            shortfalls:
+              $ref: '#/components/schemas/NewPetSupplyShortfalls'
+            availableCash:
+              $ref: '#/components/schemas/MoneyAmount'
+              description: Purchasing Trader's current unlocked cash. Amount in dollars.
+            totalRetailPrice:
+              $ref: '#/components/schemas/MoneyAmount'
+              description: Combined price of the requested batch. Amount in dollars.
+    PetLifecycle:
+      type: object
+      required: [petId, breedId, ageYears, lifespanYears, health, desirability, intrinsicValue, expired]
+      properties:
+        petId:
+          type: string
+          minLength: 1
+          description: Stable individual pet identifier across ownership changes and expiry.
+        breedId:
+          type: string
+          minLength: 1
+          description: Identifier of the shared read-only Breed in Pet Dictionary.
+        ageYears:
+          type: number
+          minimum: 0
+          description: Current age in years. Fractional years are supported.
+        lifespanYears:
+          type: number
+          exclusiveMinimum: 0
+          description: Maximum lifespan in years from the pet's Breed.
+        health:
+          type: number
+          minimum: 0
+          maximum: 100
+          description: Current percentage on the 0–100 scale. Full health is 100.
+        desirability:
+          type: number
+          minimum: 1
+          maximum: 10
+          description: Current score on the 1–10 scale. Fractional scores are supported.
+        intrinsicValue:
+          type: number
+          minimum: 0
+          multipleOf: 0.01
+          description: Current intrinsic value in dollars, rounded to the nearest cent. Zero from lifespan onward.
+        expired:
+          type: boolean
+          description: True when ageYears is at or above lifespanYears. Expiry preserves ownership and secondary-market
+            eligibility.
+    NewPetSupplyShortfalls:
+      type: array
+      items:
+        type: object
+        required: [breed, requestedQuantity, newSupplyCount]
+        properties:
+          breed:
+            $ref: '#/components/schemas/BreedName'
+          requestedQuantity:
+            type: integer
+            minimum: 1
+          newSupplyCount:
+            type: integer
+            minimum: 0
+            maximum: 3
+            description: Remaining new supply for this breed. The initial count is 3.
+      minItems: 1
+  examples:
+    NewPetPurchaseSharedRefresh:
+      summary: Shared refresh after a successful purchase
+      description: Send after commit to authenticated Traders. Refetch the affected resources over authorized HTTP.
+      value:
+        resources: [newSupply, leaderboard]
+    NewPetPurchaseMarketRefresh:
+      summary: Shared refresh when a displayed breed count can change
+      description: Include marketView when a purchase can change the new supply count shown on a market listing.
+      value:
+        resources: [newSupply, marketView, leaderboard]
+    NewPetPurchaseTraderRefresh:
+      summary: Purchaser-only Trader panel refresh
+      description: Send separately after commit only to authenticated subscribers for the purchasing Trader. Refetch
+        the authorized Trader panel over HTTP.
+      value:
+        resources: [traderPanel]
+    NewPetPurchaseFirstLabradorLifecycle:
+      summary: SC-TRD-01 first Labrador lifecycle projection
+      value:
+        petId: labrador-1
+        breedId: labrador
+        ageYears: 0
+        lifespanYears: 12
+        health: 100
+        desirability: 8
+        intrinsicValue: 80
+        expired: false
+    NewPetPurchaseSecondLabradorLifecycle:
+      summary: SC-TRD-01 second Labrador lifecycle projection
+      value:
+        petId: labrador-2
+        breedId: labrador
+        ageYears: 0
+        lifespanYears: 12
+        health: 100
+        desirability: 8
+        intrinsicValue: 80
+        expired: false
+x-workspace:
+  cap02NewPetPurchase:
+    refresh:
+      description: The example values are JSON data for SSE events named refresh.
+      operation:
+        $ref: '#/paths/~1api~1v1~1refresh/get'
+      envelope:
+        $ref: '#/components/schemas/RefreshEnvelope'
+      examples:
+        - $ref: '#/components/examples/NewPetPurchaseSharedRefresh'
+        - $ref: '#/components/examples/NewPetPurchaseMarketRefresh'
+        - $ref: '#/components/examples/NewPetPurchaseTraderRefresh'
+    lifecycleSchema:
+      $ref: '#/components/schemas/PetLifecycle'
+    lifecycleExamples:
+      - $ref: '#/components/examples/NewPetPurchaseFirstLabradorLifecycle'
+      - $ref: '#/components/examples/NewPetPurchaseSecondLabradorLifecycle'
