@@ -33,14 +33,15 @@ function renderInWorkspace(Component, props) {
   );
 }
 
-test("market action and buyer views report missing bindings without offering a submission", () => {
+test("market action and buyer views register the live bidding bindings", () => {
   const { rowActions, views } = feature.traderWorkspace;
-  assert.equal(renderInWorkspace(rowActions.find(action => action.resource === "marketView").Component, { row }),
-    "<p>Single bidding unavailable.</p>");
-  assert.equal(renderInWorkspace(views.find(view => view.resource === "marketView").Component),
-    "<p>Batch bidding unavailable.</p>");
+  const market = renderInWorkspace(rowActions.find(action => action.resource === "marketView").Component, { row });
+  assert.match(market, /Place bid/);
+  assert.match(market, /Add pet to bid batch/);
+  assert.match(renderInWorkspace(views.find(view => view.resource === "marketView").Component),
+    /Submit bid batch/);
   assert.equal(renderInWorkspace(views.find(view => view.resource === "ownBids").Component),
-    "<p>My bids unavailable.</p>");
+    "<p role=\"status\">Loading my bids…</p>");
 });
 
 test("amounts allow zero and decimals and reject empty, negative and non-finite values", () => {
