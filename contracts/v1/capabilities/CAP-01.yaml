@@ -1,0 +1,225 @@
+x-workspace:
+  cap01TradingWorkspace:
+    description: |
+      Resolve the current Trader through the shared session. Use that identity
+      for authenticated reads, writes and the refresh subscription. After a
+      refresh signal, refetch the indicated reads in their authorized context.
+      After reconnecting, refetch all registered workspace reads.
+    identity:
+      securityScheme:
+        $ref: '#/components/securitySchemes/TraderSession'
+      currentTrader:
+        $ref: '#/paths/~1api~1v1~1identity~1session/get'
+    operations:
+      CAP-02:
+        getPetDictionary:
+          $ref: '#/paths/~1api~1v1~1pet-dictionary/get'
+        getNewSupply:
+          $ref: '#/paths/~1api~1v1~1new-supply/get'
+        purchaseNewPets:
+          $ref: '#/paths/~1api~1v1~1new-pet-purchases/post'
+      CAP-03:
+        getPetLifecycle:
+          $ref: '#/paths/~1api~1v1~1pets~1{petId}~1lifecycle/get'
+      CAP-04:
+        getMyTraderPanel:
+          $ref: '#/paths/~1api~1v1~1me~1trader-panel/get'
+      CAP-05:
+        createListing:
+          $ref: '#/paths/~1api~1v1~1listings/post'
+        withdrawListing:
+          $ref: '#/paths/~1api~1v1~1listings~1{listingId}~1withdraw/post'
+      CAP-06:
+        getMarketListings:
+          $ref: '#/paths/~1api~1v1~1market~1listings/get'
+        getPetAnalysis:
+          $ref: '#/paths/~1api~1v1~1listings~1{listingId}~1analysis/get'
+      CAP-07:
+        placeBid:
+          $ref: '#/paths/~1api~1v1~1listings~1{listingId}~1bids/post'
+        submitBidBatch:
+          $ref: '#/paths/~1api~1v1~1bids~1batch/post'
+        listOwnBids:
+          $ref: '#/paths/~1api~1v1~1me~1bids/get'
+        getActiveBidForSeller:
+          $ref: '#/paths/~1api~1v1~1listings~1{listingId}~1active-bid/get'
+        withdrawBid:
+          $ref: '#/paths/~1api~1v1~1bids~1{bidId}~1withdraw/post'
+        rejectBid:
+          $ref: '#/paths/~1api~1v1~1bids~1{bidId}~1reject/post'
+        acceptBid:
+          $ref: '#/paths/~1api~1v1~1bids~1{bidId}~1accept/post'
+      CAP-08:
+        listMyNotifications:
+          $ref: '#/paths/~1api~1v1~1me~1notifications/get'
+      CAP-09:
+        getLeaderboard:
+          $ref: '#/paths/~1api~1v1~1leaderboard/get'
+    refresh:
+      description: |
+        Example values are JSON data for SSE events named refresh. Apply the
+        audience on each owner example. Send private selectors only to
+        authenticated connections eligible for that read or invalidation.
+        Each signal contains selectors only. Read the actual data over HTTP
+        when the committed state is available.
+      operation:
+        $ref: '#/paths/~1api~1v1~1refresh/get'
+      envelope:
+        $ref: '#/components/schemas/RefreshEnvelope'
+      examples:
+        - $ref: '#/components/examples/NewPetPurchaseSharedRefresh'
+        - $ref: '#/components/examples/NewPetPurchaseTraderRefresh'
+        - $ref: '#/components/examples/TraderPanelOwnerRefresh'
+        - $ref: '#/components/examples/NotificationsRefresh'
+        - $ref: '#/components/examples/AcceptedTradeMarketRefresh'
+        - $ref: '#/components/examples/AcceptedTradeListingLifecycleRefresh'
+        - $ref: '#/components/examples/AcceptedTradeLeaderboardRefresh'
+        - $ref: '#/components/examples/AcceptedTradeBuyerRefresh'
+        - $ref: '#/components/examples/AcceptedTradeSellerRefresh'
+    examples:
+      newPetPurchase:
+        summary: SC-TRD-01 Trader A buys two Labradors
+        description: |
+          Trader A starts with $300 available, no locked cash and no pets.
+          Labrador supply goes from three to one and Beagle supply stays
+          at three. The $100 retail price per Labrador costs $200 in total.
+          Use each returned pet ID to read its own lifecycle snapshot.
+        initialSupply:
+          $ref: '#/paths/~1api~1v1~1new-supply/get/responses/200/content/application~1json/examples/beforePurchase'
+        purchaseRequest:
+          $ref: '#/paths/~1api~1v1~1new-pet-purchases/post/requestBody/content/application~1json/examples/twoLabradors'
+        purchaseResponse:
+          $ref: '#/paths/~1api~1v1~1new-pet-purchases/post/responses/200/content/application~1json/examples/twoLabradors'
+        remainingSupply:
+          $ref: '#/paths/~1api~1v1~1new-supply/get/responses/200/content/application~1json/examples/afterPurchase'
+        lifecycle:
+          schema:
+            $ref: '#/components/schemas/PetLifecycle'
+          examples:
+            labrador-1:
+              $ref: '#/components/examples/NewPetPurchaseFirstLabradorLifecycle'
+            labrador-2:
+              $ref: '#/components/examples/NewPetPurchaseSecondLabradorLifecycle'
+        buyerPanel:
+          schema:
+            $ref: '#/components/schemas/TraderPanel'
+          example:
+            inventory:
+              - lifecycle: {petId: labrador-1, breedId: labrador, ageYears: 0, lifespanYears: 12, health: 100, desirability: 8, intrinsicValue: 80, expired: false}
+                marketValue: 80
+              - lifecycle: {petId: labrador-2, breedId: labrador, ageYears: 0, lifespanYears: 12, health: 100, desirability: 8, intrinsicValue: 80, expired: false}
+                marketValue: 80
+            availableCash: 100
+            lockedCash: 0
+            totalPortfolioValue: 260
+        insufficientSupply:
+          $ref: '#/paths/~1api~1v1~1new-pet-purchases/post/responses/409/content/application~1json/examples/insufficientSupply'
+      acceptedPoodleBid:
+        summary: SC-TRD-08 Trader A accepts Trader B's bid on a Poodle
+        description: |
+          Trader A owns the Poodle and has $80 available. Trader B starts
+          with $100 available and no locked cash. Trader A lists the pet
+          for $45. Trader B's $50 active bid leaves $50 available and $50
+          locked. Trader A accepts bid-b50. The listing closes, the pet and
+          $50 settle immediately, and $50 becomes the latest secondary-market
+          trade price and the new owner's market value.
+        listing:
+          request:
+            schema:
+              $ref: '#/components/schemas/CreateListingRequest'
+            example: {petId: pet-poodle, askingPrice: 45}
+          response:
+            schema:
+              $ref: '#/components/schemas/Listing'
+            example:
+              listingId: listing-poodle
+              petId: pet-poodle
+              sellerId: trader-a
+              askingPrice: 45
+              listedAt: '2026-12-14T12:00:00Z'
+        bid:
+          listingId: listing-poodle
+          request:
+            schema:
+              $ref: '#/components/schemas/PlaceBidRequest'
+            example: {amount: 50}
+          buyerResponse:
+            schema:
+              $ref: '#/components/schemas/Bid'
+            example: {bidId: bid-b50, listingId: listing-poodle, petId: pet-poodle, amount: 50, status: active}
+          sellerRead:
+            $ref: '#/paths/~1api~1v1~1listings~1{listingId}~1active-bid/get/responses/200/content/application~1json/examples/actionableBid'
+        acceptance:
+          bidId: bid-b50
+          response:
+            $ref: '#/paths/~1api~1v1~1bids~1{bidId}~1accept/post/responses/200/content/application~1json/examples/completed'
+          inactiveBid:
+            $ref: '#/components/responses/bid_inactive'
+        panels:
+          schema:
+            $ref: '#/components/schemas/TraderPanel'
+          activeListing:
+            $ref: '#/components/schemas/OwnedPetListing'
+          description: Each panel is read as its owner. The activeListing field is present only while the pet is listed.
+          sellerBeforeAcceptance:
+            inventory:
+              - lifecycle: &poodleLifecycle {petId: pet-poodle, breedId: poodle, ageYears: 0, lifespanYears: 14, health: 100, desirability: 9, intrinsicValue: 99, expired: false}
+                marketValue: 50
+                activeListing: {listingId: listing-poodle, askingPrice: 45}
+            availableCash: 80
+            lockedCash: 0
+            totalPortfolioValue: 130
+          buyerBeforeAcceptance:
+            inventory: []
+            availableCash: 50
+            lockedCash: 50
+            totalPortfolioValue: 100
+          sellerAfterAcceptance:
+            inventory: []
+            availableCash: 130
+            lockedCash: 0
+            totalPortfolioValue: 130
+          buyerAfterAcceptance:
+            inventory:
+              - lifecycle: *poodleLifecycle
+                marketValue: 50
+            availableCash: 50
+            lockedCash: 0
+            totalPortfolioValue: 100
+        notificationFeeds:
+          description: Read each feed as its recipient. CAP-08's feed examples document the recipient-specific wording.
+          schema:
+            $ref: '#/components/schemas/NotificationList'
+          wordingExamples:
+            seller:
+              $ref: '#/paths/~1api~1v1~1me~1notifications/get/responses/200/content/application~1json/examples/sellerBidAccepted'
+            buyer:
+              $ref: '#/paths/~1api~1v1~1me~1notifications/get/responses/200/content/application~1json/examples/buyerBidAccepted'
+          sellerAfterAcceptance:
+            notifications:
+              - notificationId: notice-1
+                kind: bidReceived
+                pet: {petId: pet-poodle, breed: Poodle}
+                price: 50
+                counterparty: Trader B
+                message: Trader B bid $50 on your Poodle.
+              - notificationId: notice-4
+                kind: bidAccepted
+                pet: {petId: pet-poodle, breed: Poodle}
+                price: 50
+                counterparty: Trader B
+                message: You accepted Trader B's $50 bid on your Poodle.
+          buyerAfterAcceptance:
+            notifications:
+              - notificationId: notice-2
+                kind: bidHighest
+                pet: {petId: pet-poodle, breed: Poodle}
+                price: 50
+                counterparty: Trader A
+                message: Your $50 bid on Trader A's Poodle is currently highest.
+              - notificationId: notice-5
+                kind: bidAccepted
+                pet: {petId: pet-poodle, breed: Poodle}
+                price: 50
+                counterparty: Trader A
+                message: Trader A accepted your $50 bid on the Poodle.
