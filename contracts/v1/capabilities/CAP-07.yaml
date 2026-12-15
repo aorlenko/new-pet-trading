@@ -1,0 +1,998 @@
+paths:
+  /api/v1/listings/{listingId}/bids:
+    post:
+      operationId: placeBid
+      summary: Place a bid on a listed pet
+      description: Place a bid as the authenticated buyer and return only that buyer’s resulting bid. Allow
+        amounts above or below the asking price, including bids on expired pets. Compare the amount with the
+        buyer’s currently available unlocked cash. Equality with available cash passes the cash check. With
+        no active bid, activate the new bid and lock its amount. A strictly higher bid atomically becomes active,
+        outbids the incumbent, releases the incumbent’s lock and locks the new amount. Keep exactly one active
+        bid per pet. An equal bid is declined with an explanation (P05). A lower bid that passes the other
+        validation checks is recorded as rejected with reason “below active bid” and leaves cash unlocked (P06).
+        If the amount exceeds available cash, return 422 with the recorded rejected bid. The buyer can refetch
+        it through listOwnBids. No cash is locked. An otherwise eligible tie is refused without a bid record,
+        cash changes, or a refresh signal.
+      security:
+        - TraderSession: []
+      parameters:
+        - name: listingId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Listing/properties/listingId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlaceBidRequest'
+            examples:
+              replaceIncumbent:
+                summary: Bid $60 against an active $55 bid
+                value:
+                  amount: 60
+              equalToIncumbent:
+                summary: Match an active $55 bid
+                value:
+                  amount: 55
+              belowIncumbent:
+                summary: Bid $52 against an active $55 bid
+                value:
+                  amount: 52
+              aboveAvailableCash:
+                summary: Bid $66 with $65 available
+                value:
+                  amount: 66
+              exactlyAvailableCash:
+                summary: Bid the entire $65 available
+                value:
+                  amount: 65
+      responses:
+        '201':
+          description: A bid was recorded as active or as rejected for “below active bid” (P06).
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: '#/components/schemas/Bid'
+                      - properties:
+                          status:
+                            const: active
+                  - allOf:
+                      - $ref: '#/components/schemas/Bid'
+                      - properties:
+                          status:
+                            const: rejected
+                          reason:
+                            const: below active bid
+                        required: [reason]
+              examples:
+                replacesIncumbent:
+                  summary: New bid becomes active and the incumbent lock is released
+                  value:
+                    bidId: bid-c60
+                    listingId: listing-bulldog
+                    petId: pet-bulldog
+                    amount: 60
+                    status: active
+                belowActiveRecorded:
+                  summary: Otherwise eligible lower bid is recorded as rejected without a lock
+                  value:
+                    bidId: bid-c52
+                    listingId: listing-bulldog
+                    petId: pet-bulldog
+                    amount: 52
+                    status: rejected
+                    reason: below active bid
+                exactlyAvailableCash:
+                  summary: Equality passes the cash check and the bid becomes active
+                  value:
+                    bidId: bid-c65
+                    listingId: listing-poodle
+                    petId: pet-poodle
+                    amount: 65
+                    status: active
+        '400':
+          description: Malformed request or missing, incorrectly typed or negative amount.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BidError'
+                  - properties:
+                      code:
+                        enum: [invalid_request]
+              examples:
+                invalid_request:
+                  summary: Malformed request or missing, incorrectly typed or negative amount.
+                  value:
+                    code: invalid_request
+                    message: Provide a valid request with a nonnegative amount for each bid.
+        '401':
+          $ref: '#/components/responses/trader_credentials_required'
+        '403':
+          description: A Trader cannot bid on their own pet.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BidError'
+                  - properties:
+                      code:
+                        enum: [own_pet]
+              examples:
+                own_pet:
+                  summary: A Trader cannot bid on their own pet.
+                  value:
+                    code: own_pet
+                    message: You cannot bid on your own pet.
+        '404':
+          description: Listing ID does not exist.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BidError'
+                  - properties:
+                      code:
+                        enum: [listing_not_found]
+              examples:
+                listing_not_found:
+                  summary: Listing ID does not exist.
+                  value:
+                    code: listing_not_found
+                    message: The listing was not found.
+        '409':
+          description: Listing is withdrawn or closed by a completed sale. An equal amount leaves the incumbent
+            active. Return an explanation and leave the incoming cash unlocked (P05).
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BidError'
+                  - properties:
+                      code:
+                        enum: [listing_inactive, equal_to_active_bid]
+              examples:
+                listing_inactive:
+                  summary: Listing is withdrawn or closed by a completed sale.
+                  value:
+                    code: listing_inactive
+                    message: This listing is no longer active.
+                equal_to_active_bid:
+                  summary: An equal amount leaves the incumbent active. Return an explanation and leave the
+                    incoming cash unlocked (P05).
+                  value:
+                    code: equal_to_active_bid
+                    message: A $55 bid is already active. Enter a higher amount.
+        '422':
+          description: Amount exceeds available unlocked cash. The refusal records a rejected bid and returns
+            it in bid. No cash is locked.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BidCashRejection'
+              examples:
+                insufficient_available_cash:
+                  summary: Amount exceeds available unlocked cash. The refusal records a rejected bid and returns
+                    it in bid. No cash is locked.
+                  value:
+                    code: insufficient_available_cash
+                    message: This bid exceeds your available cash.
+                    bid:
+                      bidId: bid-c66
+                      listingId: listing-poodle
+                      petId: pet-poodle
+                      amount: 66
+                      status: rejected
+                      reason: insufficient available cash
+  /api/v1/bids/batch:
+    post:
+      operationId: submitBidBatch
+      summary: Submit bids for distinct listed pets
+      description: Submit amounts for several listed pets together while keeping each later seller decision
+        and trade independent. Validate distinct listed pets, the combined available cash and the eligibility
+        of every bid at submission time before creating any bids. An individual refusal, including a tie or
+        lower bid, rejects the batch without recording bids, locking or releasing cash, changing incumbents
+        or emitting refresh signals. Use bidIndex for an individual failure and omit it for combined cash failure.
+        On success, create and lock every bid atomically and apply any outbid transitions with their cash releases.
+        Use the same ownership, listing and bid comparison rules as individual submissions. Return bids in
+        request order. After submission each seller independently accepts or rejects. Each acceptance executes
+        one trade immediately and each rejection releases only that bid’s lock (P04).
+      security:
+        - TraderSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitBidBatchRequest'
+            examples:
+              independentListings:
+                summary: Bid the entire $85 available across two pets
+                value:
+                  bids:
+                    - listingId: listing-poodle
+                      amount: 50
+                    - listingId: listing-bengal
+                      amount: 35
+              aboveAvailableCash:
+                summary: Submit $91 in bids with $80 available
+                value:
+                  bids:
+                    - listingId: listing-poodle
+                      amount: 50
+                    - listingId: listing-bengal
+                      amount: 41
+              belowIncumbent:
+                summary: Second entry falls below the active $40 bid
+                value:
+                  bids:
+                    - listingId: listing-poodle
+                      amount: 30
+                    - listingId: listing-bengal
+                      amount: 35
+              equalToIncumbent:
+                summary: Second entry matches the active $40 bid
+                value:
+                  bids:
+                    - listingId: listing-poodle
+                      amount: 30
+                    - listingId: listing-bengal
+                      amount: 40
+      responses:
+        '201':
+          description: All submitted bids are active.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmitBidBatchResponse'
+              examples:
+                allActive:
+                  summary: Both bids are active and their amounts are locked
+                  value:
+                    bids:
+                      - bidId: bid-c50
+                        listingId: listing-poodle
+                        petId: pet-poodle
+                        amount: 50
+                        status: active
+                      - bidId: bid-c35
+                        listingId: listing-bengal
+                        petId: pet-bengal
+                        amount: 35
+                        status: active
+        '400':
+          description: Malformed request or missing, incorrectly typed or negative amount. At least two entries
+            are required and each must identify a distinct pet.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BidBatchError'
+                  - properties:
+                      code:
+                        enum: [invalid_request, invalid_batch]
+              examples:
+                invalid_request:
+                  summary: Malformed request or missing, incorrectly typed or negative amount.
+                  value:
+                    code: invalid_request
+                    message: Provide a valid request with a nonnegative amount for each bid.
+                invalid_batch:
+                  summary: At least two entries are required and each must identify a distinct pet.
+                  value:
+                    code: invalid_batch
+                    message: Provide at least two bids for distinct listed pets.
+        '401':
+          $ref: '#/components/responses/trader_credentials_required'
+        '403':
+          description: A Trader cannot bid on their own pet.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BidBatchError'
+                  - properties:
+                      code:
+                        enum: [own_pet]
+                    required: [bidIndex]
+              examples:
+                own_pet:
+                  summary: A Trader cannot bid on their own pet.
+                  value:
+                    code: own_pet
+                    message: You cannot bid on your own pet.
+                    bidIndex: 0
+        '404':
+          description: Listing ID does not exist.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BidBatchError'
+                  - properties:
+                      code:
+                        enum: [listing_not_found]
+                    required: [bidIndex]
+              examples:
+                listing_not_found:
+                  summary: Listing ID does not exist.
+                  value:
+                    code: listing_not_found
+                    message: The listing was not found.
+                    bidIndex: 0
+        '409':
+          description: Listing is withdrawn or closed by a completed sale. An equal amount leaves the incumbent
+            active. A lower amount fails the batch comparison. Each conflict refuses the entire batch with an
+            explanation before creating any bid, changing any incumbent, or locking or releasing any cash.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BidBatchError'
+                  - properties:
+                      code:
+                        enum: [listing_inactive, equal_to_active_bid, below_active_bid]
+                    required: [bidIndex]
+              examples:
+                listing_inactive:
+                  summary: Listing is withdrawn or closed by a completed sale.
+                  value:
+                    code: listing_inactive
+                    message: This listing is no longer active.
+                    bidIndex: 1
+                equal_to_active_bid:
+                  summary: An equal amount leaves the incumbent active. Return an explanation and leave the
+                    incoming cash unlocked (P05).
+                  value:
+                    code: equal_to_active_bid
+                    message: The Bengal already has an active $40 bid. Enter a higher amount.
+                    bidIndex: 1
+                below_active_bid:
+                  summary: A batch entry is below the active amount. The entire batch is refused (P04, P06).
+                  value:
+                    code: below_active_bid
+                    message: The Bengal bid is below its active bid.
+                    bidIndex: 1
+        '422':
+          description: Combined amount exceeds the buyer’s available unlocked cash. Equality passes the cash
+            check.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BidError'
+                  - properties:
+                      code:
+                        enum: [insufficient_available_cash]
+              examples:
+                insufficient_available_cash:
+                  summary: Combined amount exceeds the buyer’s available unlocked cash. Equality passes the
+                    cash check.
+                  value:
+                    code: insufficient_available_cash
+                    message: The combined amount exceeds your available cash.
+  /api/v1/me/bids:
+    get:
+      operationId: listOwnBids
+      summary: Read the authenticated buyer’s bid statuses
+      description: 'Read bid statuses belonging to the authenticated buyer. Return only the current Trader’s
+        bids with status active, rejected, withdrawn or outbid. A completed acceptance is surfaced via the
+        trade and the acceptance notification. Remove its former active bid from this status projection. An
+        empty set returns bids: [].'
+      security:
+        - TraderSession: []
+      responses:
+        '200':
+          description: Private buyer bid status collection.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnBidList'
+              examples:
+                displacedBuyer:
+                  summary: Only the displaced buyer sees their outbid bid
+                  value:
+                    bids:
+                      - bidId: bid-b55
+                        listingId: listing-bulldog
+                        petId: pet-bulldog
+                        amount: 55
+                        status: outbid
+                afterSellerRejects:
+                  summary: Seller rejection changes only the bid on that listing
+                  value:
+                    bids:
+                      - bidId: bid-c50
+                        listingId: listing-poodle
+                        petId: pet-poodle
+                        amount: 50
+                        status: active
+                      - bidId: bid-c35
+                        listingId: listing-bengal
+                        petId: pet-bengal
+                        amount: 35
+                        status: rejected
+                delisted:
+                  summary: A listing withdrawal rejects the active bid
+                  value:
+                    bids:
+                      - bidId: bid-b40
+                        listingId: listing-poodle
+                        petId: pet-poodle
+                        amount: 40
+                        status: rejected
+                        reason: listing withdrawn
+                empty:
+                  summary: No bids in the authenticated buyer status projection
+                  value:
+                    bids: []
+        '401':
+          $ref: '#/components/responses/trader_credentials_required'
+  /api/v1/listings/{listingId}/active-bid:
+    get:
+      operationId: getActiveBidForSeller
+      summary: Read the actionable bid on a listing owned by the seller
+      description: Load the active bid on the authenticated seller’s own listing so the seller can choose whether
+        to accept or reject. Only the authenticated seller may read this projection. An out-of-scope listing
+        returns 404.
+      security:
+        - TraderSession: []
+      parameters:
+        - name: listingId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Listing/properties/listingId'
+      responses:
+        '200':
+          description: The seller’s current actionable bid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActiveBidForSeller'
+              examples:
+                actionableBid:
+                  summary: The seller sees the actionable bid on their listing
+                  value:
+                    bidId: bid-b50
+                    listingId: listing-poodle
+                    petId: pet-poodle
+                    amount: 50
+                    status: active
+                    buyerTraderId: trader-b
+                    buyerTraderName: Trader B
+        '204':
+          description: The listing has no active bid.
+        '401':
+          $ref: '#/components/responses/trader_credentials_required'
+        '404':
+          description: Listing does not exist within the acting seller’s scope.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BidError'
+                  - properties:
+                      code:
+                        enum: [listing_not_found]
+              examples:
+                listing_not_found:
+                  summary: Listing does not exist within the acting seller’s scope.
+                  value:
+                    code: listing_not_found
+                    message: The listing was not found.
+        '409':
+          description: Listing is withdrawn or closed by a completed sale.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/BidError'
+                  - properties:
+                      code:
+                        enum: [listing_inactive]
+              examples:
+                listing_inactive:
+                  summary: Listing is withdrawn or closed by a completed sale.
+                  value:
+                    code: listing_inactive
+                    message: This listing is no longer active.
+  /api/v1/bids/{bidId}/withdraw:
+    post:
+      operationId: withdrawBid
+      summary: Withdraw the buyer’s own active bid
+      description: Withdraw the authenticated buyer’s own active bid, immediately release its locked amount
+        and notify the seller. If it was the only bid on an expired pet that has never traded, its market value
+        becomes $0.
+      security:
+        - TraderSession: []
+      parameters:
+        - name: bidId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            description: Opaque resource identifier.
+      responses:
+        '200':
+          description: The buyer’s bid has status withdrawn.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Bid'
+                  - properties:
+                      status:
+                        const: withdrawn
+              examples:
+                withdrawn:
+                  summary: The buyer sees their withdrawn bid
+                  value:
+                    bidId: bid-c35
+                    listingId: listing-bengal
+                    petId: pet-bengal
+                    amount: 35
+                    status: withdrawn
+        '401':
+          $ref: '#/components/responses/trader_credentials_required'
+        '404':
+          $ref: '#/components/responses/bid_not_found'
+        '409':
+          $ref: '#/components/responses/bid_inactive'
+  /api/v1/bids/{bidId}/reject:
+    post:
+      operationId: rejectBid
+      summary: Reject the active bid on the seller’s listing
+      description: Let the authenticated seller reject the active bid on their listing and immediately release
+        the buyer’s locked amount. The buyer’s bid status becomes rejected and the buyer is notified.
+      security:
+        - TraderSession: []
+      parameters:
+        - name: bidId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            description: Opaque resource identifier.
+      responses:
+        '204':
+          description: Rejection completed.
+        '401':
+          $ref: '#/components/responses/trader_credentials_required'
+        '404':
+          $ref: '#/components/responses/bid_not_found'
+        '409':
+          $ref: '#/components/responses/bid_inactive'
+  /api/v1/bids/{bidId}/accept:
+    post:
+      operationId: acceptBid
+      summary: Accept the active bid and settle one trade immediately
+      description: Let the authenticated seller accept the exact active bid. In one transaction, close the
+        listing and the active bid, transfer the single pet to the buyer, settle the buyer’s locked amount
+        to the seller, and set the pet’s most recent secondary-market trade price. Notify both parties.
+      security:
+        - TraderSession: []
+      parameters:
+        - name: bidId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            description: Opaque resource identifier.
+      responses:
+        '200':
+          description: The completed one-pet trade.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecondaryMarketTrade'
+              examples:
+                completed:
+                  summary: Immediate trade of a single pet at the accepted amount
+                  value:
+                    bidId: bid-b50
+                    listingId: listing-poodle
+                    petId: pet-poodle
+                    sellerTraderId: trader-a
+                    buyerTraderId: trader-b
+                    price: 50
+                    mostRecentSecondaryMarketTradePrice: 50
+        '401':
+          $ref: '#/components/responses/trader_credentials_required'
+        '404':
+          $ref: '#/components/responses/bid_not_found'
+        '409':
+          $ref: '#/components/responses/bid_inactive'
+components:
+  schemas:
+    PlaceBidRequest:
+      type: object
+      properties:
+        amount:
+          $ref: '#/components/schemas/MoneyAmount'
+      required: [amount]
+      additionalProperties: false
+    Bid:
+      type: object
+      properties:
+        bidId:
+          type: string
+          minLength: 1
+          description: Opaque resource identifier.
+        listingId:
+          $ref: '#/components/schemas/Listing/properties/listingId'
+        petId:
+          type: string
+          minLength: 1
+          description: Opaque resource identifier.
+        amount:
+          $ref: '#/components/schemas/MoneyAmount'
+        status:
+          type: string
+          enum: [active, rejected, withdrawn, outbid]
+        reason:
+          type: string
+      required: [bidId, listingId, petId, amount, status]
+      additionalProperties: false
+    ActiveBidForSeller:
+      type: object
+      properties:
+        bidId:
+          type: string
+          minLength: 1
+          description: Opaque resource identifier.
+        listingId:
+          $ref: '#/components/schemas/Listing/properties/listingId'
+        petId:
+          type: string
+          minLength: 1
+          description: Opaque resource identifier.
+        amount:
+          $ref: '#/components/schemas/MoneyAmount'
+        status:
+          type: string
+          enum: [active]
+        buyerTraderId:
+          type: string
+          minLength: 1
+          description: Opaque resource identifier.
+        buyerTraderName:
+          type: string
+      required: [bidId, listingId, petId, amount, status, buyerTraderId, buyerTraderName]
+      additionalProperties: false
+    SubmitBidBatchRequest:
+      type: object
+      properties:
+        bids:
+          type: array
+          items:
+            type: object
+            properties:
+              listingId:
+                $ref: '#/components/schemas/Listing/properties/listingId'
+              amount:
+                $ref: '#/components/schemas/MoneyAmount'
+            required: [listingId, amount]
+            additionalProperties: false
+          minItems: 2
+          description: Each entry must reference a different currently listed pet.
+      required: [bids]
+      additionalProperties: false
+    SubmitBidBatchResponse:
+      type: object
+      properties:
+        bids:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/Bid'
+              - properties:
+                  status:
+                    const: active
+          minItems: 2
+      required: [bids]
+      additionalProperties: false
+    SecondaryMarketTrade:
+      type: object
+      properties:
+        bidId:
+          type: string
+          minLength: 1
+          description: Opaque resource identifier.
+        listingId:
+          $ref: '#/components/schemas/Listing/properties/listingId'
+        petId:
+          type: string
+          minLength: 1
+          description: Opaque resource identifier.
+        sellerTraderId:
+          type: string
+          minLength: 1
+          description: Opaque resource identifier.
+        buyerTraderId:
+          type: string
+          minLength: 1
+          description: Opaque resource identifier.
+        price:
+          $ref: '#/components/schemas/MoneyAmount'
+        mostRecentSecondaryMarketTradePrice:
+          $ref: '#/components/schemas/MoneyAmount'
+      required: [bidId, listingId, petId, sellerTraderId, buyerTraderId, price, mostRecentSecondaryMarketTradePrice]
+      additionalProperties: false
+    BidError:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+          minLength: 1
+    OwnBidList:
+      type: object
+      additionalProperties: false
+      required: [bids]
+      properties:
+        bids:
+          type: array
+          items:
+            $ref: '#/components/schemas/Bid'
+    BidCashRejection:
+      type: object
+      additionalProperties: false
+      required: [code, message, bid]
+      properties:
+        code:
+          const: insufficient_available_cash
+        message:
+          type: string
+          minLength: 1
+        bid:
+          allOf:
+            - $ref: '#/components/schemas/Bid'
+            - properties:
+                status:
+                  const: rejected
+                reason:
+                  const: insufficient available cash
+              required: [reason]
+    BidBatchError:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+          minLength: 1
+        bidIndex:
+          type: integer
+          minimum: 0
+          description: Zero-based index of an invalid entry, when applicable.
+  responses:
+    trader_credentials_required:
+      description: Trader credentials are missing or invalid (S08).
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/BidError'
+              - properties:
+                  code:
+                    const: trader_credentials_required
+          examples:
+            trader_credentials_required:
+              summary: Trader credentials are missing or invalid (S08).
+              value:
+                code: trader_credentials_required
+                message: A valid Trader session is required.
+    bid_not_found:
+      description: The bid does not exist in the acting Trader’s authorized buyer or seller scope.
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/BidError'
+              - properties:
+                  code:
+                    const: bid_not_found
+          examples:
+            bid_not_found:
+              summary: The bid does not exist in the acting Trader’s authorized buyer or seller scope.
+              value:
+                code: bid_not_found
+                message: The bid was not found.
+    bid_inactive:
+      description: The identified bid is no longer active on its listing. Preserve the current listing, bid
+        and cash state.
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/BidError'
+              - properties:
+                  code:
+                    const: bid_inactive
+          examples:
+            bid_inactive:
+              summary: The identified bid is no longer active on its listing. Preserve the current listing,
+                bid and cash state.
+              value:
+                code: bid_inactive
+                message: The bid is no longer active.
+  examples:
+    BidReplacementSellerRefresh:
+      summary: Seller refresh after bid replacement
+      value:
+        resources: [sellerActiveBid, notifications]
+      description: Send only to the affected seller. Include traderPanel separately when the seller’s portfolio
+        value changes.
+    BidReplacementBuyerRefresh:
+      summary: New highest bidder refresh after bid replacement
+      value:
+        resources: [ownBids, traderPanel, notifications]
+      description: Send only to the buyer whose bid became active after locking the bid amount.
+    BidReplacementDisplacedBuyerRefresh:
+      summary: Displaced buyer refresh after bid replacement
+      value:
+        resources: [ownBids, traderPanel, notifications]
+      description: Send only to the displaced buyer after releasing the incumbent lock.
+    RecordedBidRejectionRefresh:
+      summary: Buyer refresh after a single bid is recorded as rejected
+      value:
+        resources: [ownBids, notifications]
+      description: Send only to the bidder after a below-active or insufficient-cash rejection and its notice
+        are readable. The rejection does not lock cash.
+    BidWithdrawalBuyerRefresh:
+      summary: Buyer refresh after withdrawing their bid
+      value:
+        resources: [ownBids, traderPanel]
+      description: Send only to the buyer who withdrew and whose cash lock was released.
+    BidWithdrawalSellerRefresh:
+      summary: Seller refresh after the buyer withdraws
+      value:
+        resources: [sellerActiveBid, notifications]
+      description: Send only to the seller whose actionable bid disappeared and who received the withdrawal
+        notice.
+    BidSellerRejectionBuyerRefresh:
+      summary: Buyer refresh after the seller rejects their bid
+      value:
+        resources: [ownBids, traderPanel, notifications]
+      description: Send only to the rejected bidder after their cash lock is released and the notice is readable.
+    BidSellerRejectionSellerRefresh:
+      summary: Seller refresh after rejecting a bid
+      value:
+        resources: [sellerActiveBid]
+      description: Send only to the seller whose actionable bid disappeared. Include traderPanel separately
+        if its value changed.
+    AcceptedTradeMarketRefresh:
+      summary: Shared market refresh after the listing closes
+      value:
+        resources: [marketView, petAnalysis]
+      description: Send to authenticated market viewers to refresh Market View and Pet Analysis. Previously
+        listing-visible lifecycle reads must also be invalidated, as shown separately.
+    AcceptedTradeListingLifecycleRefresh:
+      summary: Invalidate previously listing-visible lifecycle reads
+      value:
+        resources: [petLifecycle]
+      description: Send only to eligible authenticated subscribers who could read the pet through the former
+        listing so they refetch and clear any read that is no longer authorized.
+    AcceptedTradeLeaderboardRefresh:
+      summary: Shared leaderboard refresh after every completed trade
+      value:
+        resources: [leaderboard]
+      description: Send to authenticated leaderboard viewers even when all displayed portfolio totals are unchanged.
+    AcceptedTradeBuyerRefresh:
+      summary: Private refresh for the new owner after a completed trade
+      value:
+        resources: [ownBids, traderPanel, petLifecycle, petAnalysis, notifications]
+      description: Send only to the buyer after the pet transfer, settlement, and acceptance notice are readable.
+    AcceptedTradeSellerRefresh:
+      summary: Private refresh for the former owner after a completed trade
+      value:
+        resources: [sellerActiveBid, traderPanel, petLifecycle, petAnalysis, notifications]
+      description: Send only to the seller to clear the actionable bid and former owner reads, update the cash
+        and portfolio, and load the acceptance notice.
+    ReplacementSellerNotice:
+      summary: Notice in Trader A’s private feed
+      value:
+        notificationId: notice-1
+        kind: bidReceived
+        pet:
+          petId: pet-bulldog
+          breed: Bulldog
+        price: 60
+        counterparty: Trader C
+        message: Trader C placed the new highest bid of $60 on your Bulldog.
+    ReplacementBuyerNotice:
+      summary: Notice in Trader C’s private feed
+      value:
+        notificationId: notice-2
+        kind: bidHighest
+        pet:
+          petId: pet-bulldog
+          breed: Bulldog
+        price: 60
+        counterparty: Trader A
+        message: Your $60 bid on Trader A’s Bulldog is currently highest.
+    ReplacementDisplacedBuyerNotice:
+      summary: Notice in Trader B’s private feed
+      value:
+        notificationId: notice-3
+        kind: bidOutbid
+        pet:
+          petId: pet-bulldog
+          breed: Bulldog
+        price: 55
+        counterparty: Trader C
+        message: Trader C outbid your $55 bid on the Bulldog.
+    AcceptedTradeSellerNotice:
+      summary: Notice in Trader A’s private feed
+      value:
+        notificationId: notice-4
+        kind: bidAccepted
+        pet:
+          petId: pet-poodle
+          breed: Poodle
+        price: 50
+        counterparty: Trader B
+        message: You accepted Trader B's $50 bid on your Poodle.
+    AcceptedTradeBuyerNotice:
+      summary: Notice in Trader B’s private feed
+      value:
+        notificationId: notice-5
+        kind: bidAccepted
+        pet:
+          petId: pet-poodle
+          breed: Poodle
+        price: 50
+        counterparty: Trader A
+        message: Trader A accepted your $50 bid on the Poodle.
+x-workspace:
+  biddingAndTrade:
+    refresh:
+      description: Each example is the data of an authenticated SSE event named refresh. Publish only after
+        commit and refetch affected authorized HTTP reads on signal or reconnect. Coalesce selectors only within
+        the same eligible subscriber’s delivery. When active bid submission, replacement, withdrawal, or rejection
+        changes displayed valuation data, also refresh the affected authorized owner or market reads and leaderboard
+        viewers as applicable.
+      operation:
+        $ref: '#/paths/~1api~1v1~1refresh/get'
+      schema:
+        $ref: '#/components/schemas/RefreshEnvelope'
+      examples:
+        - $ref: '#/components/examples/BidReplacementSellerRefresh'
+        - $ref: '#/components/examples/BidReplacementBuyerRefresh'
+        - $ref: '#/components/examples/BidReplacementDisplacedBuyerRefresh'
+        - $ref: '#/components/examples/RecordedBidRejectionRefresh'
+        - $ref: '#/components/examples/BidWithdrawalBuyerRefresh'
+        - $ref: '#/components/examples/BidWithdrawalSellerRefresh'
+        - $ref: '#/components/examples/BidSellerRejectionBuyerRefresh'
+        - $ref: '#/components/examples/BidSellerRejectionSellerRefresh'
+        - $ref: '#/components/examples/AcceptedTradeMarketRefresh'
+        - $ref: '#/components/examples/AcceptedTradeListingLifecycleRefresh'
+        - $ref: '#/components/examples/AcceptedTradeLeaderboardRefresh'
+        - $ref: '#/components/examples/AcceptedTradeBuyerRefresh'
+        - $ref: '#/components/examples/AcceptedTradeSellerRefresh'
+    notifications:
+      description: Read these notices from the CAP-08 private feed. BidNotificationDetails is shared source
+        data for the Notification projection.
+      schema:
+        $ref: '#/components/schemas/Notification'
+      sourceDetails:
+        $ref: '#/components/schemas/BidNotificationDetails'
+      examples:
+        - $ref: '#/components/examples/ReplacementSellerNotice'
+        - $ref: '#/components/examples/ReplacementBuyerNotice'
+        - $ref: '#/components/examples/ReplacementDisplacedBuyerNotice'
+        - $ref: '#/components/examples/AcceptedTradeSellerNotice'
+        - $ref: '#/components/examples/AcceptedTradeBuyerNotice'
