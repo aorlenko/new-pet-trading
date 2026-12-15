@@ -10,16 +10,8 @@ internal static class ContractComposer
     private static readonly TagName[] StringKeyTags =
         [TagName.Empty, new("tag:yaml.org,2002:str"), new("!")];
 
-    private static readonly HashSet<string> NamedEntries =
-    [
-        "schemas", "parameters", "examples", "requestBodies", "headers",
-        "securitySchemes", "content", "encoding", "mapping"
-    ];
     private static readonly HashSet<string> HttpMethods =
         ["get", "put", "post", "delete", "options", "head", "patch", "trace"];
-
-    private static readonly HashSet<string> LiteralFields =
-        ["example", "value", "default", "enum", "const", "externalValue"];
 
     private static readonly HashSet<string> NamedSubschemas =
         ["properties", "patternProperties", "$defs", "definitions", "dependentSchemas"];
@@ -27,9 +19,10 @@ internal static class ContractComposer
     private static readonly HashSet<string> SubschemaFields =
     [
         "additionalProperties", "unevaluatedProperties", "propertyNames",
-        "items", "prefixItems", "contains", "unevaluatedItems",
-        "allOf", "anyOf", "oneOf", "not", "if", "then", "else", "contentSchema"
+        "items", "contains", "unevaluatedItems", "not", "if", "then", "else", "contentSchema"
     ];
+
+    private static readonly HashSet<string> SubschemaArrays = ["prefixItems", "allOf", "anyOf", "oneOf"];
 
     // Composition uses a stable base for the assembled document without loading any other documents.
     private static readonly Uri DocumentUri = new("https://openapi.invalid/openapi.yaml");
@@ -124,10 +117,12 @@ internal static class ContractComposer
 
     private static YamlMappingNode ReadMapping(string file)
     {
-        using var reader = File.OpenText(file);
+        var source = File.ReadAllText(file);
+        using var reader = new StringReader(source);
         var yaml = new YamlStream();
         try
         {
+            RejectRecursiveAliases(source);
             yaml.Load(reader);
         }
         catch (YamlException error)
@@ -155,6 +150,53 @@ internal static class ContractComposer
         }
 
         return root;
+    }
+
+    private static void RejectRecursiveAliases(string source)
+    {
+        using var reader = new StringReader(source);
+        var parser = new Parser(reader);
+        var anchors = new Dictionary<AnchorName, NodeEvent>();
+        var collections = new Stack<NodeEvent>();
+        var openCollections = new HashSet<NodeEvent>(ReferenceEqualityComparer.Instance);
+
+        while (parser.MoveNext())
+        {
+            switch (parser.Current)
+            {
+                case AnchorAlias alias:
+                    if (!anchors.TryGetValue(alias.Value, out var target))
+                    {
+                        throw new YamlException(alias.Start, alias.End, $"Undefined YAML alias '*{alias.Value}'.");
+                    }
+
+                    if (openCollections.Contains(target))
+                    {
+                        throw new YamlException(alias.Start, alias.End, $"Recursive YAML alias '*{alias.Value}'.");
+                    }
+
+                    break;
+                case NodeEvent node:
+                    if (!node.Anchor.IsEmpty)
+                    {
+                        anchors[node.Anchor] = node;
+                    }
+
+                    if (node is MappingStart or SequenceStart)
+                    {
+                        collections.Push(node);
+                        openCollections.Add(node);
+                    }
+
+                    break;
+                case MappingEnd or SequenceEnd:
+                    openCollections.Remove(collections.Pop());
+                    break;
+                case DocumentStart:
+                    anchors.Clear();
+                    break;
+            }
+        }
     }
 
     private static void MergeFragment(YamlMappingNode root, YamlMappingNode fragment, string file)
@@ -259,56 +301,71 @@ internal static class ContractComposer
         target.Add(key, value);
     }
 
-    private sealed class SchemaResource(Uri uri, YamlNode root)
+    private sealed class SchemaResource(Uri uri, YamlNode root, string location)
     {
         public Uri Uri { get; } = uri;
         public YamlNode Root { get; } = root;
+        public string Location { get; } = location;
         public Dictionary<string, YamlNode> Anchors { get; } = new(StringComparer.Ordinal);
     }
 
     private enum ReferenceContext
     {
-        OpenApi,
-        NamedEntries,
+        Document,
+        Components,
         Paths,
-        NamedPathItems,
         PathItem,
         Operation,
-        NamedCallbacks,
         Callback,
         Response,
         Responses,
-        NamedResponses,
         Link,
-        NamedLinks,
+        Parameter,
+        Example,
+        RequestBody,
+        Header,
+        SecurityScheme,
+        MediaType,
+        Encoding,
         Schema,
-        NamedSchemas,
         WorkspaceMetadata
     }
 
     private static void ValidateReferences(YamlNode root)
     {
-        var document = new SchemaResource(DocumentUri, root);
+        var document = new SchemaResource(DocumentUri, root, "#");
         var resources = new Dictionary<Uri, SchemaResource> { [document.Uri] = document };
         var references = new List<(SchemaResource Resource, string Reference, string Location)>();
+        var objectReferences = new List<(ReferenceContext Context, YamlNode Value, string Location)>();
         var discriminators = new List<(YamlNode Value, string Location)>();
-        var operationPointers = new HashSet<string>(StringComparer.Ordinal);
+        var objectTypes = new Dictionary<string, ReferenceContext>(StringComparer.Ordinal);
         var operationIds = new Dictionary<string, int>(StringComparer.Ordinal);
         var links = new List<(string Field, YamlNode Target, string Location)>();
-        // Index every resource and anchor before checking references, which can point forward across fragments.
-        CollectReferences(root, "#", document, ReferenceContext.OpenApi);
+        // Index locations and schema resources before checking references that can point forward.
+        CollectReferences(root, "#", document, ReferenceContext.Document);
 
         foreach (var (resource, reference, location) in references)
         {
-            if (!ResolvesSchemaReference(resources, resource, reference))
+            if (!ResolvesSchemaReference(resources, objectTypes, resource, reference))
             {
                 throw new InvalidDataException($"{location}: unresolved reference '{reference}'.");
             }
         }
 
+        foreach (var (context, value, location) in objectReferences)
+        {
+            var reference = (value as YamlScalarNode)?.Value;
+            if (reference is null || !TryResolveDocumentPointer(document, reference, out var pointer) ||
+                (context != ReferenceContext.WorkspaceMetadata && !HasType(objectTypes, "#" + pointer, context)))
+            {
+                throw new InvalidDataException(
+                    $"{location}: unresolved reference '{reference ?? value.NodeType.ToString()}'.");
+            }
+        }
+
         foreach (var (value, location) in discriminators)
         {
-            ValidateDiscriminatorMapping(resources, document, value, location);
+            ValidateDiscriminatorMapping(resources, objectTypes, document, value, location);
         }
 
         foreach (var (field, value, location) in links)
@@ -317,8 +374,8 @@ internal static class ContractComposer
             if (field == "operationRef")
             {
                 if (target is null ||
-                    !TryResolveResourceUri(document.Uri, target, out var uri, out var fragment) ||
-                    uri != document.Uri || !operationPointers.Contains(Uri.UnescapeDataString(fragment)))
+                    !TryResolveDocumentPointer(document, target, out var pointer) ||
+                    !HasType(objectTypes, "#" + pointer, ReferenceContext.Operation))
                 {
                     throw new InvalidDataException(
                         $"{location}: unresolved reference '{target ?? value.NodeType.ToString()}' to an Operation Object.");
@@ -339,60 +396,95 @@ internal static class ContractComposer
         void CollectReferences(
             YamlNode node, string location, SchemaResource resource, ReferenceContext context)
         {
-            if (node is YamlSequenceNode sequence)
+            if (context == ReferenceContext.WorkspaceMetadata && node is YamlSequenceNode)
             {
-                var itemContext = context == ReferenceContext.NamedEntries ? ReferenceContext.OpenApi : context;
-                for (var index = 0; index < sequence.Children.Count; index++)
-                {
-                    CollectReferences(sequence.Children[index], $"{location}/{index}", resource, itemContext);
-                }
-
+                CollectArray(node, location, resource, context);
                 return;
             }
 
             if (node is not YamlMappingNode mapping)
             {
+                if (context == ReferenceContext.Schema && IsBooleanSchema(node))
+                {
+                    IndexObject(location, context);
+                }
+
                 return;
             }
 
+            IndexObject(location, context);
             if (context == ReferenceContext.Schema)
             {
                 resource = RegisterSchemaResource(resources, resource, mapping, location);
             }
-            else if (context == ReferenceContext.Operation)
+            else if (context == ReferenceContext.Operation &&
+                TryGetEntry(mapping, new YamlScalarNode("operationId"), out var id) &&
+                id is YamlScalarNode { Value: { Length: > 0 } operationId })
             {
-                operationPointers.Add(location[1..]);
-                if (TryGetEntry(mapping, new YamlScalarNode("operationId"), out var id) &&
-                    id is YamlScalarNode { Value: { Length: > 0 } operationId })
-                {
-                    operationIds[operationId] = operationIds.GetValueOrDefault(operationId) + 1;
-                }
+                operationIds[operationId] = operationIds.GetValueOrDefault(operationId) + 1;
             }
 
             foreach (var (key, value) in mapping.Children)
             {
                 var name = RequireKey(key, location);
                 var childLocation = $"{location}/{EncodePointerToken(name)}";
-                var entryContext = context switch
+                if (context == ReferenceContext.WorkspaceMetadata)
                 {
-                    ReferenceContext.NamedEntries => ReferenceContext.OpenApi,
-                    ReferenceContext.Paths when name.StartsWith('/') => ReferenceContext.PathItem,
-                    ReferenceContext.NamedPathItems => ReferenceContext.PathItem,
-                    ReferenceContext.NamedCallbacks => ReferenceContext.Callback,
-                    ReferenceContext.NamedResponses => ReferenceContext.Response,
-                    ReferenceContext.NamedLinks => ReferenceContext.Link,
-                    ReferenceContext.NamedSchemas => ReferenceContext.Schema,
-                    _ => (ReferenceContext?)null
-                };
-                if (entryContext is { } entry)
-                {
-                    CollectReferences(value, childLocation, resource, entry);
+                    if (name is "$ref" or "operationRef")
+                    {
+                        objectReferences.Add((context, value, childLocation));
+                    }
+                    else
+                    {
+                        CollectReferences(value, childLocation, resource, context);
+                    }
+
                     continue;
                 }
 
-                if (context != ReferenceContext.WorkspaceMetadata &&
-                    childLocation != "#/x-workspace" && name.StartsWith("x-", StringComparison.Ordinal))
+                if (name.StartsWith("x-", StringComparison.Ordinal))
                 {
+                    if (context == ReferenceContext.Document && name == "x-workspace")
+                    {
+                        CollectReferences(value, childLocation, resource, ReferenceContext.WorkspaceMetadata);
+                    }
+
+                    continue;
+                }
+
+                if (context == ReferenceContext.Schema)
+                {
+                    switch (name)
+                    {
+                        case "$ref" or "$dynamicRef":
+                            if (value is not YamlScalarNode { Value: { } reference })
+                            {
+                                throw new InvalidDataException(
+                                    $"{childLocation}: unresolved reference '{value.NodeType}'.");
+                            }
+
+                            references.Add((resource, reference, childLocation));
+                            break;
+                        case "discriminator":
+                            discriminators.Add((value, childLocation));
+                            break;
+                        case var _ when NamedSubschemas.Contains(name):
+                            CollectEntries(value, childLocation, resource, context);
+                            break;
+                        case var _ when SubschemaArrays.Contains(name):
+                            CollectArray(value, childLocation, resource, context);
+                            break;
+                        case var _ when SubschemaFields.Contains(name):
+                            CollectReferences(value, childLocation, resource, context);
+                            break;
+                    }
+
+                    continue;
+                }
+
+                if (name == "$ref" && CanReference(context))
+                {
+                    objectReferences.Add((context, value, childLocation));
                     continue;
                 }
 
@@ -402,66 +494,104 @@ internal static class ContractComposer
                     continue;
                 }
 
-                if (context == ReferenceContext.Schema && name is ("$ref" or "$dynamicRef"))
+                var objectContext = (context, name) switch
                 {
-                    if (value is not YamlScalarNode { Value: { } reference })
-                    {
-                        throw new InvalidDataException($"{childLocation}: unresolved reference '{value.NodeType}'.");
-                    }
-
-                    references.Add((resource, reference, childLocation));
-                    continue;
-                }
-
-                if (name == "$ref" || (context == ReferenceContext.WorkspaceMetadata && name == "operationRef"))
-                {
-                    var reference = (value as YamlScalarNode)?.Value;
-                    if (reference is null || !ResolvesDocumentPointer(document, reference))
-                    {
-                        throw new InvalidDataException($"{childLocation}: unresolved reference '{reference ?? value.NodeType.ToString()}'.");
-                    }
-
-                    continue;
-                }
-
-                if (context == ReferenceContext.Schema && name == "discriminator")
-                {
-                    discriminators.Add((value, childLocation));
-                }
-
-                var childContext = context switch
-                {
-                    ReferenceContext.WorkspaceMetadata => ReferenceContext.WorkspaceMetadata,
-                    ReferenceContext.Schema when NamedSubschemas.Contains(name) => ReferenceContext.NamedSchemas,
-                    ReferenceContext.Schema when SubschemaFields.Contains(name) => ReferenceContext.Schema,
-                    ReferenceContext.Schema => (ReferenceContext?)null,
-                    ReferenceContext.Link when name is "requestBody" or "parameters" => null,
-                    ReferenceContext.PathItem when HttpMethods.Contains(name) => ReferenceContext.Operation,
-                    ReferenceContext.Callback => ReferenceContext.PathItem,
-                    ReferenceContext.Responses => ReferenceContext.Response,
-                    _ when LiteralFields.Contains(name) => null,
-                    _ when childLocation == "#/x-workspace" => ReferenceContext.WorkspaceMetadata,
-                    _ when childLocation == "#/paths" => ReferenceContext.Paths,
-                    _ when childLocation is "#/webhooks" or "#/components/pathItems" => ReferenceContext.NamedPathItems,
-                    _ when childLocation == "#/components/schemas" => ReferenceContext.NamedSchemas,
-                    _ when childLocation == "#/components/responses" => ReferenceContext.NamedResponses,
-                    _ when childLocation == "#/components/callbacks" => ReferenceContext.NamedCallbacks,
-                    ReferenceContext.Operation when name == "callbacks" => ReferenceContext.NamedCallbacks,
-                    _ when name == "schema" => ReferenceContext.Schema,
-                    ReferenceContext.Operation when name == "responses" => ReferenceContext.Responses,
-                    ReferenceContext.Response when name == "links" => ReferenceContext.NamedLinks,
-                    _ when childLocation == "#/components/links" => ReferenceContext.NamedLinks,
-                    _ when NamedEntries.Contains(name) => ReferenceContext.NamedEntries,
-                    _ => ReferenceContext.OpenApi
+                    (ReferenceContext.Document, "components") => ReferenceContext.Components,
+                    (ReferenceContext.Document, "paths") => ReferenceContext.Paths,
+                    (ReferenceContext.Paths, _) when name.StartsWith('/') => ReferenceContext.PathItem,
+                    (ReferenceContext.PathItem, _) when HttpMethods.Contains(name) => ReferenceContext.Operation,
+                    (ReferenceContext.Callback, _) => ReferenceContext.PathItem,
+                    (ReferenceContext.Operation, "responses") => ReferenceContext.Responses,
+                    (ReferenceContext.Responses, _) => ReferenceContext.Response,
+                    (ReferenceContext.Operation, "requestBody") => ReferenceContext.RequestBody,
+                    (ReferenceContext.Header or ReferenceContext.Parameter or ReferenceContext.MediaType, "schema") =>
+                        ReferenceContext.Schema,
+                    _ => (ReferenceContext?)null
                 };
-
-                if (childContext is { } child)
+                if (objectContext is { } child)
                 {
                     CollectReferences(value, childLocation, resource, child);
+                    continue;
+                }
+
+                if (context is (ReferenceContext.PathItem or ReferenceContext.Operation) && name == "parameters")
+                {
+                    CollectArray(value, childLocation, resource, ReferenceContext.Parameter);
+                    continue;
+                }
+
+                var entryContext = (context, name) switch
+                {
+                    (ReferenceContext.Document, "webhooks") or (ReferenceContext.Components, "pathItems") =>
+                        ReferenceContext.PathItem,
+                    (ReferenceContext.Components, "schemas") => ReferenceContext.Schema,
+                    (ReferenceContext.Components, "responses") => ReferenceContext.Response,
+                    (ReferenceContext.Components, "parameters") => ReferenceContext.Parameter,
+                    (ReferenceContext.Components, "requestBodies") => ReferenceContext.RequestBody,
+                    (ReferenceContext.Components, "securitySchemes") => ReferenceContext.SecurityScheme,
+                    (ReferenceContext.Components or ReferenceContext.Operation, "callbacks") => ReferenceContext.Callback,
+                    (ReferenceContext.Components or ReferenceContext.Response, "links") => ReferenceContext.Link,
+                    (ReferenceContext.Components or ReferenceContext.Response or ReferenceContext.Encoding, "headers") =>
+                        ReferenceContext.Header,
+                    (ReferenceContext.Components or ReferenceContext.Header or ReferenceContext.Parameter
+                        or ReferenceContext.MediaType, "examples") => ReferenceContext.Example,
+                    (ReferenceContext.Header or ReferenceContext.Parameter or ReferenceContext.RequestBody
+                        or ReferenceContext.Response, "content") => ReferenceContext.MediaType,
+                    (ReferenceContext.MediaType, "encoding") => ReferenceContext.Encoding,
+                    _ => (ReferenceContext?)null
+                };
+                if (entryContext is { } entry)
+                {
+                    CollectEntries(value, childLocation, resource, entry);
+                }
+            }
+        }
+
+        void IndexObject(string location, ReferenceContext context)
+        {
+            if (!objectTypes.TryAdd(location, context))
+            {
+                throw new InvalidDataException($"{location}: multiple objects use the same JSON Pointer.");
+            }
+        }
+
+        void CollectEntries(YamlNode node, string location, SchemaResource resource, ReferenceContext context)
+        {
+            if (node is YamlMappingNode mapping)
+            {
+                foreach (var (key, value) in mapping.Children)
+                {
+                    var name = EncodePointerToken(RequireKey(key, location));
+                    CollectReferences(value, $"{location}/{name}", resource, context);
+                }
+            }
+        }
+
+        void CollectArray(YamlNode node, string location, SchemaResource resource, ReferenceContext context)
+        {
+            if (node is YamlSequenceNode sequence)
+            {
+                for (var index = 0; index < sequence.Children.Count; index++)
+                {
+                    CollectReferences(sequence.Children[index], $"{location}/{index}", resource, context);
                 }
             }
         }
     }
+
+    private static bool CanReference(ReferenceContext context) => context is
+        ReferenceContext.PathItem or ReferenceContext.Callback or ReferenceContext.Response or ReferenceContext.Link
+        or ReferenceContext.Parameter or ReferenceContext.Example or ReferenceContext.RequestBody
+        or ReferenceContext.Header or ReferenceContext.SecurityScheme;
+
+    private static bool IsBooleanSchema(YamlNode node) =>
+        node is YamlScalarNode { Value: "true" or "True" or "TRUE" or "false" or "False" or "FALSE" } scalar &&
+        (scalar.Tag == new TagName("tag:yaml.org,2002:bool") ||
+            (scalar.Tag.IsEmpty && scalar.Style == ScalarStyle.Plain));
+
+    private static bool HasType(
+        Dictionary<string, ReferenceContext> objectTypes, string location, ReferenceContext context) =>
+        objectTypes.TryGetValue(location, out var actual) && actual == context;
 
     private static SchemaResource RegisterSchemaResource(
         Dictionary<Uri, SchemaResource> resources, SchemaResource resource, YamlMappingNode schema, string location)
@@ -477,7 +607,7 @@ internal static class ContractComposer
 
             if (!resources.TryGetValue(uri, out var declaredResource))
             {
-                declaredResource = new SchemaResource(uri, schema);
+                declaredResource = new SchemaResource(uri, schema, location);
                 resources.Add(uri, declaredResource);
             }
 
@@ -512,7 +642,8 @@ internal static class ContractComposer
     }
 
     private static bool ResolvesSchemaReference(
-        Dictionary<Uri, SchemaResource> resources, SchemaResource scope, string reference)
+        Dictionary<Uri, SchemaResource> resources, Dictionary<string, ReferenceContext> objectTypes,
+        SchemaResource scope, string reference)
     {
         if (!TryResolveResourceUri(scope.Uri, reference, out var uri, out var encodedFragment) ||
             !resources.TryGetValue(uri, out var target))
@@ -521,9 +652,13 @@ internal static class ContractComposer
         }
 
         var fragment = Uri.UnescapeDataString(encodedFragment);
-        return fragment.Length == 0 || (fragment.StartsWith('/')
-            ? ResolvesPointer(target.Root, fragment)
-            : target.Anchors.ContainsKey(fragment));
+        if (fragment.Length > 0 && !fragment.StartsWith('/'))
+        {
+            return target.Anchors.ContainsKey(fragment);
+        }
+
+        return HasType(objectTypes, target.Location + fragment, ReferenceContext.Schema) &&
+            ResolvesPointer(target.Root, fragment);
     }
 
     private static bool TryResolveResourceUri(
@@ -548,7 +683,8 @@ internal static class ContractComposer
     }
 
     private static void ValidateDiscriminatorMapping(
-        Dictionary<Uri, SchemaResource> resources, SchemaResource document, YamlNode node, string location)
+        Dictionary<Uri, SchemaResource> resources, Dictionary<string, ReferenceContext> objectTypes,
+        SchemaResource document, YamlNode node, string location)
     {
         if (node is not YamlMappingNode discriminator ||
             !TryGetEntry(discriminator, new YamlScalarNode("mapping"), out var mapping))
@@ -561,7 +697,7 @@ internal static class ContractComposer
         {
             var target = (value as YamlScalarNode)?.Value;
             if (string.IsNullOrEmpty(target) || target == "#" ||
-                !ResolvesDiscriminatorTarget(resources, document, target))
+                !ResolvesDiscriminatorTarget(resources, objectTypes, document, target))
             {
                 var name = EncodePointerToken(RequireKey(key, mappingLocation));
                 throw new InvalidDataException(
@@ -571,20 +707,30 @@ internal static class ContractComposer
     }
 
     private static bool ResolvesDiscriminatorTarget(
-        Dictionary<Uri, SchemaResource> resources, SchemaResource document, string target)
+        Dictionary<Uri, SchemaResource> resources, Dictionary<string, ReferenceContext> objectTypes,
+        SchemaResource document, string target)
     {
         var componentPointer = $"/components/schemas/{EncodePointerToken(target)}";
-        return (!target.StartsWith('#') && ResolvesPointer(document.Root, componentPointer)) ||
-            ResolvesSchemaReference(resources, document, target);
+        return (!target.StartsWith('#') && HasType(objectTypes, "#" + componentPointer, ReferenceContext.Schema) &&
+            ResolvesPointer(document.Root, componentPointer)) ||
+            ResolvesSchemaReference(resources, objectTypes, document, target);
     }
 
     private static string EncodePointerToken(string value) =>
         value.Replace("~", "~0").Replace("/", "~1");
 
-    private static bool ResolvesDocumentPointer(SchemaResource document, string reference) =>
-        reference.Length > 0 &&
-        TryResolveResourceUri(document.Uri, reference, out var uri, out var fragment) &&
-        uri == document.Uri && ResolvesPointer(document.Root, Uri.UnescapeDataString(fragment));
+    private static bool TryResolveDocumentPointer(SchemaResource document, string reference, out string pointer)
+    {
+        pointer = "";
+        if (reference.Length == 0 ||
+            !TryResolveResourceUri(document.Uri, reference, out var uri, out var fragment) || uri != document.Uri)
+        {
+            return false;
+        }
+
+        pointer = Uri.UnescapeDataString(fragment);
+        return ResolvesPointer(document.Root, pointer);
+    }
 
     private static bool ResolvesPointer(YamlNode root, string pointer)
     {

@@ -289,3 +289,117 @@ components:
     assert.equal(result.status, 1, result.stdout + result.stderr);
     assert.match(result.stderr, /#\/components\/schemas\/x-schema\/\$ref: unresolved reference/);
 });
+
+test("rejects a schema reference to an OpenAPI scalar", (t) => {
+    const result = compose(t, `
+components:
+  schemas:
+    Payload:
+      $ref: '#/info/title'
+`);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stderr, /Payload\/\$ref: unresolved reference '#\/info\/title'/);
+});
+
+test("rejects a schema resource pointer to an example mapping", (t) => {
+    const result = compose(t, `
+components:
+  schemas:
+    Payload:
+      $id: 'https://schemas.example.org/payload'
+      examples:
+        - type: string
+      $dynamicRef: '#/examples/0'
+`);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stderr, /Payload\/\$dynamicRef: unresolved reference '#\/examples\/0'/);
+});
+
+test("resolves pointers to inline and boolean schemas", (t) => {
+    const result = compose(t, `
+paths:
+  /example:
+    get:
+      parameters:
+        - name: filter
+          in: query
+          schema:
+            allOf:
+              - true
+              - type: string
+      responses:
+        '200':
+          description: OK
+components:
+  schemas:
+    Payload:
+      $ref: '#/paths/~1example/get/parameters/0/schema/allOf/0'
+`);
+    assert.equal(result.status, 0, result.stderr);
+});
+
+test("rejects a discriminator mapping to an OpenAPI scalar", (t) => {
+    const result = compose(t, discriminatorFragment("#/info/title"));
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stderr, /discriminator\/mapping\/byUri: unresolved discriminator target/);
+});
+
+test("rejects a Response reference to a Schema Object", (t) => {
+    const result = compose(t, `
+paths:
+  /example:
+    get:
+      responses:
+        '200':
+          $ref: '#/components/schemas/Payload'
+components:
+  schemas:
+    Payload:
+      type: string
+`);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stderr, /responses\/200\/\$ref: unresolved reference/);
+});
+
+test("resolves reusable and inline Response references", (t) => {
+    const result = compose(t, `
+paths:
+  /example:
+    get:
+      responses:
+        '200':
+          description: OK
+        '201':
+          $ref: '#/components/responses/Success'
+components:
+  responses:
+    Success:
+      $ref: '#/paths/~1example/get/responses/200'
+`);
+    assert.equal(result.status, 0, result.stderr);
+});
+
+test("rejects a recursive YAML alias even inside opaque extension data", (t) => {
+    const result = compose(t, `
+x-metadata: &outer
+  child:
+    - *outer
+`);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stderr, /CAP-99\.yaml:.*Recursive YAML alias '\*outer'/);
+});
+
+test("preserves shared nonrecursive YAML aliases", (t) => {
+    const result = compose(t, `
+components:
+  schemas:
+    Payload: &payload
+      type: string
+    Alias: *payload
+    Consumer:
+      $ref: '#/components/schemas/Alias'
+`);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.output, /Payload: &a\d+/);
+    assert.match(result.output, /Alias: \*a\d+/);
+});
