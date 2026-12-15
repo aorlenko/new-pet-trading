@@ -13,14 +13,16 @@ Open `contracts/tools/obj/composed/openapi.yaml` after a successful run. This ge
 Keep document-level OpenAPI metadata in `openapi.yaml`. The composer reads the template, then direct `.yaml` files in `shared/`, then `capabilities/CAP-xx.yaml`. It processes filenames in ordinal order within each directory and preserves entry order from each file. Adding a fragment requires no edit to the template.
 
 - Use one `capabilities/CAP-xx.yaml` file per capability. Place common operations and reusable definitions in their owning fragment under `shared/`.
-- Put operations under `paths`, grouped by path and HTTP method. Two fragments may add different methods to the same path. Define each path-level field once.
+- Put operations under `paths`, grouped by path and HTTP method. Two fragments may add different methods to the same path. Define each path-level field once. A scalar extension such as `paths.x-route-version` is preserved as written and may be defined only once.
 - Put schemas, responses, security schemes and other reusable objects in the corresponding `components` category. Keep scenario and SSE refresh payloads with their owners as inline examples or named `components.examples`. Use the shared refresh envelope and canonical resource selectors when that contract is available.
 - Use top-level `x-*` extensions for contract metadata. For a reference-only capability, put references to owning operations and examples under `x-workspace`. Use distinct mapping keys for each contributor. The composer preserves extension values and merges the first level of mapping extensions.
 - Use local JSON Pointer references against the assembled document, such as `$ref: '#/components/schemas/Example'`. Escape a slash as `~1` and a tilde as `~0` within each pointer token. References work across fragments regardless of discovery order. Keep inline sample payloads under `example` or the `value` of a named Example Object.
 
-References inside workspace metadata are checked at any depth. OpenAPI Link parameters and request bodies are preserved as literal values or runtime expressions.
+References inside workspace metadata are checked at any depth. Document references such as `openapi.yaml#/paths/~1example/get` resolve against the assembled document. OpenAPI Link parameters and request bodies are preserved as literal values or runtime expressions.
 
 Schema `$ref` and `$dynamicRef` resolve against their enclosing `$id` resource, or the assembled document when no `$id` applies. They can point to a resource, a JSON Pointer within it, or a `$anchor` or `$dynamicAnchor` declared in it. Relative resource identifiers resolve against the enclosing resource URI, with `https://openapi.invalid/openapi.yaml` as the composition base. All targets must be present in the assembled document.
+
+Discriminator mappings can target a component schema name, a document pointer, or a schema URI registered by `$id`.
 
 YAML anchors and aliases are scoped to their input file. The composer assigns unique anchor names in the output to preserve alias targets from each file.
 

@@ -165,7 +165,15 @@ internal static class ContractComposer
                 var target = GetOrCreateMapping(root, key, $"{file} {section}");
                 foreach (var (group, entries) in RequireMapping(value, $"{file} {section}").Children)
                 {
-                    var groupLocation = $"{file} {section}/{RequireKey(group, file)}";
+                    var name = RequireKey(group, file);
+                    var groupLocation = $"{file} {section}/{name}";
+                    if (section == "paths" && name.StartsWith("x-", StringComparison.Ordinal) &&
+                        entries is not YamlMappingNode)
+                    {
+                        AddEntry(target, group, entries, $"{file} {section}");
+                        continue;
+                    }
+
                     var destination = GetOrCreateMapping(target, group, groupLocation);
                     MergeEntries(destination, RequireMapping(entries, groupLocation), groupLocation);
                 }
@@ -275,6 +283,7 @@ internal static class ContractComposer
         var document = new SchemaResource(DocumentUri, root);
         var resources = new Dictionary<Uri, SchemaResource> { [document.Uri] = document };
         var references = new List<(SchemaResource Resource, string Reference, string Location)>();
+        var discriminators = new List<(YamlNode Value, string Location)>();
         // Index every resource and anchor before checking references, which can point forward across fragments.
         CollectReferences(root, "#", document, ReferenceContext.OpenApi);
 
@@ -284,6 +293,11 @@ internal static class ContractComposer
             {
                 throw new InvalidDataException($"{location}: unresolved reference '{reference}'.");
             }
+        }
+
+        foreach (var (value, location) in discriminators)
+        {
+            ValidateDiscriminatorMapping(resources, document, value, location);
         }
 
         void CollectReferences(
@@ -342,7 +356,7 @@ internal static class ContractComposer
                 if (name is ("$ref" or "operationRef"))
                 {
                     var reference = (value as YamlScalarNode)?.Value;
-                    if (reference is null || !ResolvesDocumentPointer(root, reference))
+                    if (reference is null || !ResolvesDocumentPointer(document, reference))
                     {
                         throw new InvalidDataException($"{childLocation}: unresolved reference '{reference ?? value.NodeType.ToString()}'.");
                     }
@@ -352,7 +366,7 @@ internal static class ContractComposer
 
                 if (context == ReferenceContext.Schema && name == "discriminator")
                 {
-                    ValidateDiscriminatorMapping(root, value, childLocation);
+                    discriminators.Add((value, childLocation));
                 }
 
                 var childContext = context switch
@@ -465,7 +479,8 @@ internal static class ContractComposer
         return Uri.TryCreate(baseUri, resource, out uri);
     }
 
-    private static void ValidateDiscriminatorMapping(YamlNode root, YamlNode node, string location)
+    private static void ValidateDiscriminatorMapping(
+        Dictionary<Uri, SchemaResource> resources, SchemaResource document, YamlNode node, string location)
     {
         if (node is not YamlMappingNode discriminator ||
             !TryGetEntry(discriminator, new YamlScalarNode("mapping"), out var mapping))
@@ -477,10 +492,8 @@ internal static class ContractComposer
         foreach (var (key, value) in RequireMapping(mapping, mappingLocation).Children)
         {
             var target = (value as YamlScalarNode)?.Value;
-            var reference = target?.StartsWith('#') == true
-                ? target
-                : $"#/components/schemas/{Uri.EscapeDataString(EncodePointerToken(target ?? ""))}";
-            if (string.IsNullOrEmpty(target) || reference == "#" || !ResolvesDocumentPointer(root, reference))
+            if (string.IsNullOrEmpty(target) || target == "#" ||
+                !ResolvesDiscriminatorTarget(resources, document, target))
             {
                 var name = EncodePointerToken(RequireKey(key, mappingLocation));
                 throw new InvalidDataException(
@@ -489,12 +502,21 @@ internal static class ContractComposer
         }
     }
 
+    private static bool ResolvesDiscriminatorTarget(
+        Dictionary<Uri, SchemaResource> resources, SchemaResource document, string target)
+    {
+        var componentPointer = $"/components/schemas/{EncodePointerToken(target)}";
+        return (!target.StartsWith('#') && ResolvesPointer(document.Root, componentPointer)) ||
+            ResolvesSchemaReference(resources, document, target);
+    }
+
     private static string EncodePointerToken(string value) =>
         value.Replace("~", "~0").Replace("/", "~1");
 
-    private static bool ResolvesDocumentPointer(YamlNode root, string reference) =>
-        reference.StartsWith('#') && !Regex.IsMatch(reference, "%(?![0-9A-Fa-f]{2})") &&
-        ResolvesPointer(root, Uri.UnescapeDataString(reference[1..]));
+    private static bool ResolvesDocumentPointer(SchemaResource document, string reference) =>
+        reference.Length > 0 &&
+        TryResolveResourceUri(document.Uri, reference, out var uri, out var fragment) &&
+        uri == document.Uri && ResolvesPointer(document.Root, Uri.UnescapeDataString(fragment));
 
     private static bool ResolvesPointer(YamlNode root, string pointer)
     {

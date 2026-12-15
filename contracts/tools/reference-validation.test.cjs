@@ -104,3 +104,73 @@ test("still rejects a dangling Link operationRef", (t) => {
     assert.equal(result.status, 1, result.stdout + result.stderr);
     assert.match(result.stderr, /#\/components\/links\/Follow\/operationRef: unresolved reference/);
 });
+
+test("resolves relative references to the assembled OpenAPI document", (t) => {
+    const result = compose(t, `
+paths:
+  /example:
+    get:
+      responses:
+        '200':
+          description: OK
+components:
+  pathItems:
+    Example:
+      $ref: './openapi.yaml#/paths/~1example'
+  links:
+    Follow:
+      operationRef: 'openapi.yaml#/paths/~1example/get'
+`);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.output, /operationRef: ['"]?openapi\.yaml#\/paths\/~1example\/get/);
+});
+
+test("rejects operation references to other documents", (t) => {
+    const result = compose(t, linkFragment("other.yaml#/paths/~1example/post"));
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stderr, /#\/components\/links\/Follow\/operationRef: unresolved reference/);
+});
+
+const discriminatorFragment = (uri) => `
+components:
+  schemas:
+    Pet:
+      oneOf:
+        - $ref: '#/components/schemas/Dog'
+      discriminator:
+        propertyName: kind
+        mapping:
+          byName: Dog
+          byPointer: '#/components/schemas/Dog'
+          byUri: '${uri}'
+    Dog:
+      $id: 'https://schemas.example.org/dog'
+      type: object
+`;
+
+test("resolves discriminator mappings to registered schema resources", (t) => {
+    const result = compose(t, discriminatorFragment("https://schemas.example.org/dog"));
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.output, /byUri: ['"]?https:\/\/schemas\.example\.org\/dog/);
+});
+
+test("rejects discriminator mappings to unregistered schema resources", (t) => {
+    const result = compose(t, discriminatorFragment("https://schemas.example.org/missing"));
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stderr, /discriminator\/mapping\/byUri: unresolved discriminator target/);
+});
+
+test("preserves scalar Paths Object extensions alongside path items", (t) => {
+    const result = compose(t, `
+paths:
+  x-route-version: '2026-12'
+  /example:
+    get:
+      responses:
+        '200':
+          description: OK
+`);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.output, /x-route-version: ['"]?2026-12['"]?\r?\n/);
+    assert.match(result.output, /\/example:\r?\n/);
+});
