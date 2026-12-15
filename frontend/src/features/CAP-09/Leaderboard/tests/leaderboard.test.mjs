@@ -12,7 +12,7 @@ const server = await createServer({
 });
 after(() => server.close());
 
-test("the discovered workspace view shows unavailable without a live binding", async () => {
+test("the discovered workspace view starts loading with the live binding", async () => {
   const { default: feature } = await server.ssrLoadModule("/src/features/CAP-09/index.ts");
   const { WorkspaceSessionContext } = await server.ssrLoadModule(
     "/src/features/CAP-01/Workspace/session.ts",
@@ -26,7 +26,7 @@ test("the discovered workspace view shows unavailable without a live binding", a
   const html = renderToStaticMarkup(
     createElement(WorkspaceSessionContext.Provider, { value: session }, createElement(view.Component)),
   );
-  assert.equal(html, "<p>Unavailable</p>");
+  assert.match(html, /<p role="status">Loading leaderboard/);
 });
 
 test("the contract examples show all three Traders with only their names and dollar totals", async () => {

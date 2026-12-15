@@ -19,7 +19,8 @@ public sealed class BidPlacementOperations(
     TradingPetsDbContext database,
     ListingOperations listings,
     TraderCashOperations cash,
-    BidNoticeWriter notices)
+    BidNoticeWriter notices,
+    PetLifecycleSnapshots lifecycle)
 {
     internal static readonly BidPlacementError ListingNotFound = new(404, "listing_not_found", "The listing was not found.");
     internal static readonly BidPlacementError ListingInactive = new(409, "listing_inactive", "This listing is no longer active.");
@@ -269,7 +270,27 @@ public sealed class BidPlacementOperations(
             signals.Add(RefreshSignal.ForTraders(RefreshResource.TraderPanel, cashRecipients.ToArray()));
         }
 
+        if (bid.Amount != (entry.Incumbent?.Amount ?? await ReadUnbidValueAsync(bid.PetId, now, cancellationToken)))
+        {
+            signals.Add(RefreshSignal.ForAllTraders(RefreshResource.Leaderboard));
+        }
+
         return new(bid, signals);
+    }
+
+    private async Task<decimal> ReadUnbidValueAsync(string petId, DateTimeOffset observedAt,
+        CancellationToken cancellationToken)
+    {
+        var tradePrice = await database.Set<PetTradePrice>().Where(price => price.PetId == petId)
+            .Select(price => (decimal?)price.Price).SingleOrDefaultAsync(cancellationToken);
+        if (tradePrice is { } lastPrice)
+        {
+            return lastPrice;
+        }
+
+        var pet = await lifecycle.GetAsync(petId, observedAt, cancellationToken)
+            ?? throw new InvalidOperationException("The listed pet is missing from the portfolio.");
+        return pet.IntrinsicValue;
     }
 
     private BidPlacementChange RecordRejection(TraderIdentity buyer, Entry entry, string reason)
