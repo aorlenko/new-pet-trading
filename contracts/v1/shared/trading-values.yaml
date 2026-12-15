@@ -1,0 +1,30 @@
+components:
+  schemas:
+    MoneyAmount:
+      type: number
+      minimum: 0
+      description: Amount in dollars. Resource-specific validation applies separately.
+    BidNotificationDetails:
+      type: object
+      properties:
+        petId:
+          type: string
+          minLength: 1
+          description: Opaque resource identifier.
+        breedName:
+          type: string
+        price:
+          $ref: '#/components/schemas/MoneyAmount'
+        counterpartyTraderId:
+          type: string
+          minLength: 1
+          description: Opaque resource identifier.
+        counterpartyTraderName:
+          type: string
+      required:
+        - petId
+        - breedName
+        - price
+        - counterpartyTraderId
+        - counterpartyTraderName
+      additionalProperties: false
