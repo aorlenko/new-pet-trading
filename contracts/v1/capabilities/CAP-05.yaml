@@ -1,0 +1,286 @@
+paths:
+  /api/v1/listings:
+    post:
+      operationId: createListing
+      summary: List a pet owned by the authenticated Trader
+      description: |
+        Check ownership and enforce one active listing per pet at the write.
+        A Trader may list multiple different pets. Expiry does not prevent listing
+        or constrain the asking price, even when intrinsic value is zero.
+
+        Withdraw the current listing before relisting. Relisting creates a fresh
+        listing ID and server timestamp without reactivating previous bids.
+      security:
+        - TraderSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateListingRequest'
+            examples:
+              listExpiredPet:
+                summary: SC-TRD-05 list an expired Poodle
+                value: {petId: poodle-1, askingPrice: 55}
+              changeAskingPrice:
+                summary: SC-TRD-16 this request conflicts before withdrawal and succeeds after it
+                value: {petId: poodle-1, askingPrice: 65}
+      responses:
+        '201':
+          description: The newly created active listing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Listing'
+              examples:
+                firstListing:
+                  summary: SC-TRD-05 the expired Poodle is listed at $55
+                  value: {listingId: listing-1, petId: poodle-1, sellerId: trader-a, askingPrice: 55, listedAt: '2026-12-14T12:00:00Z'}
+                relisting:
+                  summary: SC-TRD-16 listing-2 replaces withdrawn listing-1
+                  value: {listingId: listing-2, petId: poodle-1, sellerId: trader-a, askingPrice: 65, listedAt: '2026-12-14T12:05:00Z'}
+        '400':
+          description: The body or a required field is missing or malformed, or the asking price is not a finite number greater than zero.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListingError'
+              example: {code: invalid_listing_request, message: The asking price must be greater than zero.}
+        '401':
+          description: A valid Trader session is required. The authentication challenge has no response body.
+        '403':
+          description: The pet is not owned by the current Trader.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListingError'
+              example: {code: pet_not_owned, message: You can list only pets you own.}
+        '404':
+          description: The pet does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListingError'
+              example: {code: pet_not_found, message: The pet does not exist.}
+        '409':
+          description: The pet already has an active listing, including when a concurrent creation won.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListingError'
+              example: {code: listing_already_active, message: Withdraw the active listing before relisting this pet.}
+  /api/v1/listings/{listingId}/withdraw:
+    post:
+      operationId: withdrawListing
+      summary: Withdraw an active listing as its seller
+      description: |
+        The request takes no body. Withdrawal leaves the pet with its seller
+        and removes the activeListing field from their inventory row.
+
+        When a bid is active, withdrawal rejects it, releases exactly its locked cash
+        back to the bidder's available cash, and records a durable private bidder
+        notification in the same transaction. Withdrawal without a bid changes no
+        cash and creates no bid notification. Failed and repeated withdrawals have
+        no settlement or notification effect.
+      security:
+        - TraderSession: []
+      parameters:
+        - name: listingId
+          in: path
+          required: true
+          description: Opaque listing identifier for the specific listing to withdraw.
+          schema:
+            type: string
+            minLength: 1
+          examples:
+            current:
+              summary: SC-TRD-09 active listing at the time of withdrawal
+              value: listing-1
+            stale:
+              summary: SC-TRD-16 the same ID after relisting identifies the closed listing and returns 409
+              value: listing-1
+      responses:
+        '200':
+          description: Seller acknowledgement with listing ID, pet ID and withdrawn status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WithdrawListingResponse'
+              example: {listingId: listing-1, petId: poodle-1, status: withdrawn}
+        '400':
+          description: The listing identifier is malformed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListingError'
+              example: {code: invalid_listing_id, message: A listing ID is required.}
+        '401':
+          description: A valid Trader session is required. The authentication challenge has no response body.
+        '403':
+          description: The current Trader is not the listing's seller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListingError'
+              example: {code: listing_not_yours, message: You can withdraw only your own listings.}
+        '404':
+          description: The listing does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListingError'
+              example: {code: listing_not_found, message: The listing does not exist.}
+        '409':
+          description: The listing was withdrawn or closed by a competing trade. This request leaves any newer listing untouched.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListingError'
+              example: {code: listing_not_active, message: This listing is no longer active.}
+components:
+  schemas:
+    CreateListingRequest:
+      type: object
+      additionalProperties: false
+      required: [petId, askingPrice]
+      properties:
+        petId:
+          type: string
+          minLength: 1
+          description: Opaque identifier of an individual owned pet.
+        askingPrice:
+          $ref: '#/components/schemas/MoneyAmount'
+          exclusiveMinimum: 0
+    Listing:
+      type: object
+      additionalProperties: false
+      description: Core active listing shared by the market view and bidding.
+      required: [listingId, petId, sellerId, askingPrice, listedAt]
+      properties:
+        listingId: {type: string, minLength: 1}
+        petId: {type: string, minLength: 1}
+        sellerId: {type: string, minLength: 1}
+        askingPrice:
+          $ref: '#/components/schemas/MoneyAmount'
+          exclusiveMinimum: 0
+        listedAt:
+          type: string
+          format: date-time
+          description: Server-assigned creation time for newest-first market ordering.
+    WithdrawListingResponse:
+      type: object
+      additionalProperties: false
+      required: [listingId, petId, status]
+      properties:
+        listingId: {type: string, minLength: 1}
+        petId: {type: string, minLength: 1}
+        status: {type: string, const: withdrawn}
+    ListingError:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum:
+            - invalid_listing_request
+            - invalid_listing_id
+            - pet_not_owned
+            - pet_not_found
+            - listing_already_active
+            - listing_not_yours
+            - listing_not_found
+            - listing_not_active
+        message:
+          type: string
+          description: User-facing reason for the refusal.
+  examples:
+    ListingWithdrawnInventoryPet:
+      summary: SC-TRD-09 and SC-TRD-16 the withdrawn pet remains in the seller's inventory
+      value:
+        lifecycle: &expiredPoodle
+          {petId: poodle-1, breedId: poodle, ageYears: 14, lifespanYears: 14, health: 100, desirability: 9, intrinsicValue: 0, expired: true}
+        marketValue: 0
+    ListingRelistedInventoryPet:
+      summary: SC-TRD-16 the seller's pet is listed at $65 with its new listing ID
+      value:
+        lifecycle: *expiredPoodle
+        marketValue: 0
+        activeListing: {listingId: listing-2, askingPrice: 65}
+    ListingUnlistedInventoryPet:
+      summary: SC-TRD-16 the seller's other Poodle stays unlisted
+      value:
+        lifecycle:
+          {petId: poodle-2, breedId: poodle, ageYears: 0, lifespanYears: 14, health: 100, desirability: 9, intrinsicValue: 99, expired: false}
+        marketValue: 99
+    ListingSellerRefresh:
+      summary: Refresh the seller's own panel after creation, relisting or withdrawal
+      description: Send only to the authenticated seller when their inventory listing state changes.
+      value:
+        resources: [traderPanel]
+    ListingWithdrawalSellerRefresh:
+      summary: Refresh the seller's own panel and active bid view after withdrawal with an active bid
+      description: Send only to the authenticated seller whose listing was withdrawn.
+      value:
+        resources: [traderPanel, sellerActiveBid]
+    ListingWithdrawalBidderRefresh:
+      summary: Refresh the affected bidder after their bid is rejected on withdrawal
+      description: Send only to the authenticated bidder whose cash was released and whose feed gained a notice.
+      value:
+        resources: [ownBids, traderPanel, notifications]
+    ListingMarketRefresh:
+      summary: Refresh visible market and pet analysis reads when a listing changes
+      description: Send to eligible authenticated market viewers on creation, relisting or withdrawal.
+      value:
+        resources: [marketView, petAnalysis]
+    ListingLeaderboardRefresh:
+      summary: Refresh leaderboard viewers if withdrawal changes a displayed portfolio total
+      description: Send separately to authenticated leaderboard viewers only when a displayed total changes.
+      value:
+        resources: [leaderboard]
+x-workspace:
+  cap05MarketListings:
+    ownerInventory:
+      operation:
+        $ref: '#/paths/~1api~1v1~1me~1trader-panel/get'
+      inventoryRow:
+        $ref: '#/components/schemas/TraderInventoryPet'
+      activeListing:
+        $ref: '#/components/schemas/OwnedPetListing'
+      withdrawn:
+        $ref: '#/components/examples/ListingWithdrawnInventoryPet'
+      relisted:
+        - $ref: '#/components/examples/ListingRelistedInventoryPet'
+        - $ref: '#/components/examples/ListingUnlistedInventoryPet'
+    bidderOutcome:
+      description: |
+        In SC-TRD-09 Trader B's $40 bid changes to Rejected in their own bids.
+        Their authorized Trader panel shows available cash rising from $60 to $100
+        and locked cash falling from $40 to $0. In SC-TRD-16 relisting keeps the old
+        bid Rejected and its cash released. Only listing-2 appears in the market
+        after relisting, at $65 with no active bid.
+      notifications:
+        description: |
+          Trader B's separate authenticated GET /api/v1/me/notifications read shows
+          "Your $40 bid on the Poodle was rejected because Trader A withdrew the listing."
+        operation:
+          $ref: '#/paths/~1api~1v1~1me~1notifications/get'
+        example:
+          $ref: '#/paths/~1api~1v1~1me~1notifications/get/responses/200/content/application~1json/examples/buyerBidRejectedAfterDelisting'
+    refresh:
+      description: |
+        After commit, publish the applicable selector-only examples as data for
+        SSE events named refresh. For withdrawal with an active bid, send the
+        seller, bidder and shared market signals to their respective audiences.
+        Refetch affected authorized HTTP reads on a signal and refetch registered
+        data on reconnect.
+      operation:
+        $ref: '#/paths/~1api~1v1~1refresh/get'
+      envelope:
+        $ref: '#/components/schemas/RefreshEnvelope'
+      examples:
+        - $ref: '#/components/examples/ListingSellerRefresh'
+        - $ref: '#/components/examples/ListingWithdrawalSellerRefresh'
+        - $ref: '#/components/examples/ListingWithdrawalBidderRefresh'
+        - $ref: '#/components/examples/ListingMarketRefresh'
+        - $ref: '#/components/examples/ListingLeaderboardRefresh'
