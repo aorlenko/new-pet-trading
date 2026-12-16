@@ -55,12 +55,14 @@ test("a fresh snapshot at lifespan displays expiry and zero intrinsic value", ()
   assert.match(after, /<dt>Lifecycle status<\/dt><dd>Expired<\/dd>/);
 });
 
-test("missing metrics and a missing standalone binding report unavailable", () => {
+test("missing metrics report unavailable", () => {
   assert.equal(
     renderToStaticMarkup(createElement(PetLifecycleMetrics, { lifecycle: null })),
     "<p>Pet lifecycle unavailable.</p>",
   );
+});
 
+test("the discovered standalone binding waits for its first authenticated read", () => {
   function StandaloneLifecycle() {
     return createElement("p", null, usePetLifecycle("labrador-4").status);
   }
@@ -71,5 +73,5 @@ test("missing metrics and a missing standalone binding report unavailable", () =
   const html = renderToStaticMarkup(createElement(
     WorkspaceSessionContext.Provider, { value: session }, createElement(StandaloneLifecycle),
   ));
-  assert.equal(html, "<p>unavailable</p>");
+  assert.equal(html, "<p>idle</p>");
 });
