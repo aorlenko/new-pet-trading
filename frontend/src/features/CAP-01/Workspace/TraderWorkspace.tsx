@@ -5,7 +5,7 @@ import type { TraderIdentity } from "../../../identity/client";
 import { refreshSubscription } from "../../../refresh/subscription";
 import type { RefreshResource } from "../../../refresh/subscription";
 import { WorkspaceActionProvider } from "./contributions";
-import type { TraderWorkspaceRegistration, WorkspaceView } from "./contributions";
+import type { TraderWorkspaceRegistration } from "./contributions";
 import { WorkspaceSessionContext } from "./session";
 import type { WorkspaceSession } from "./session";
 import "./workspace.css";
@@ -31,6 +31,11 @@ const sections: readonly { resource: RefreshResource; title: string }[] = [
 export function createTraderWorkspace(registrations: readonly TraderWorkspaceRegistration[]) {
   const views = registrations.flatMap(registration => registration.views ?? []);
   const actions = registrations.flatMap(registration => registration.rowActions ?? []);
+  const activeSections = sections.map(section => ({
+    ...section,
+    id: `trader-workspace-${section.resource}`,
+    views: views.filter(view => view.resource === section.resource),
+  })).filter(section => section.views.length > 0);
 
   return function TraderWorkspace() {
     const [selected, setSelected] = useState<TraderIdentity>(traders[0]);
@@ -162,7 +167,21 @@ export function createTraderWorkspace(registrations: readonly TraderWorkspaceReg
           {session && (
             <WorkspaceSessionContext.Provider key={session.trader.traderId} value={session}>
               <WorkspaceActionProvider actions={actions}>
-                <WorkspaceSections views={views} />
+                <nav aria-label="Workspace sections">
+                  <ul className="trader-workspace__navigation">
+                    {activeSections.map(({ id, title }) => (
+                      <li key={id}><a href={`#${id}`}>{title}</a></li>
+                    ))}
+                  </ul>
+                </nav>
+                <div className="trader-workspace__sections">
+                  {activeSections.map(({ id, title, views }) => (
+                    <section aria-labelledby={id} key={id}>
+                      <h3 id={id} tabIndex={-1}>{title}</h3>
+                      {views.map(({ id: viewId, Component }) => <Component key={viewId} />)}
+                    </section>
+                  ))}
+                </div>
               </WorkspaceActionProvider>
             </WorkspaceSessionContext.Provider>
           )}
@@ -170,22 +189,4 @@ export function createTraderWorkspace(registrations: readonly TraderWorkspaceReg
       </div>
     );
   };
-}
-
-function WorkspaceSections({ views }: { views: readonly WorkspaceView[] }) {
-  return (
-    <div className="trader-workspace__sections">
-      {sections.map(({ resource, title }) => {
-        const registered = views.filter(view => view.resource === resource);
-        return (
-          <section aria-labelledby={`trader-workspace-${resource}`} key={resource}>
-            <h3 id={`trader-workspace-${resource}`}>{title}</h3>
-            {registered.length === 0
-              ? <p>Unavailable</p>
-              : registered.map(({ id, Component }) => <Component key={id} />)}
-          </section>
-        );
-      })}
-    </div>
-  );
 }

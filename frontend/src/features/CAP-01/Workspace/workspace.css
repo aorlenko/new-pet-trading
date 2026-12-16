@@ -28,6 +28,18 @@
   gap: 0.25rem;
 }
 
+.trader-workspace__navigation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.trader-workspace__navigation a {
+  color: #214e42;
+}
+
 .trader-workspace button,
 .trader-workspace input {
   padding: 0.5rem 0.75rem;
