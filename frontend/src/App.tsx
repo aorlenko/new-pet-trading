@@ -12,7 +12,7 @@ function Workspace() {
 export function App() {
   return (
     <>
-      <header>
+      <header className="app-header">
         <h1>Trading Pets</h1>
         {featureRoutes.length > 0 && (
           <nav aria-label="Features">

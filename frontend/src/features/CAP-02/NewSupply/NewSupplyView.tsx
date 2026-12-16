@@ -20,7 +20,11 @@ export function NewSupplyView({ bindings }: { bindings: NewSupplyBindings }) {
         {dictionary.status === "idle" && <p role="status">Loading pet dictionary…</p>}
         {dictionary.status === "error" && <p role="alert">Could not load the pet dictionary.</p>}
         {dictionary.status === "ready" && (breeds.length > 0
-          ? <DictionaryTable breeds={breeds} />
+          ? (
+            <div className="trader-workspace__table-scroll" role="region" aria-label="Pet dictionary columns" tabIndex={0}>
+              <DictionaryTable breeds={breeds} />
+            </div>
+          )
           : <p>No breeds to display.</p>)}
       </section>
       <section>
