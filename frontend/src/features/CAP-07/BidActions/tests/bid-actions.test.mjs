@@ -34,12 +34,12 @@ const render = (element) => renderToStaticMarkup(
   createElement(WorkspaceSessionContext.Provider, { value: session }, element),
 );
 
-test("the discovered seller contribution appears only on a listed holding and reports a missing binding", () => {
+test("the discovered seller contribution loads the active bid only on a listed holding", () => {
   const { Component } = feature.traderWorkspace.rowActions.find(action => action.resource === "traderPanel");
   const row = { resource: "traderPanel", petId: bid.petId };
   assert.equal(render(createElement(Component, { row })), "");
   const listed = render(createElement(Component, { row: { ...row, listingId: bid.listingId } }));
-  assert.match(listed, /Seller bid actions unavailable/);
+  assert.match(listed, /Loading the active bid/);
   assert.doesNotMatch(listed, /<button|Trade completed|Active bid from/);
 });
 
@@ -50,8 +50,7 @@ test("only an active bid in My bids reaches the discovered withdrawal contributi
   ];
   const html = render(createElement(WorkspaceActionProvider, { actions: feature.traderWorkspace.rowActions },
     createElement(OwnBidRows, { bids })));
-  assert.equal(html.match(/Bid withdrawal unavailable/g)?.length, 1);
-  assert.doesNotMatch(html, /<button/);
+  assert.equal(html.match(/<button[^>]*>Withdraw bid<\/button>/g)?.length, 1);
 });
 
 test("seller read accepts the current listing bid and handles an empty or out-of-scope result", async () => {
