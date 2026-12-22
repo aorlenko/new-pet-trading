@@ -6,7 +6,7 @@ import { App } from "./App";
 const root = document.getElementById("root");
 
 if (!root) {
-  throw new Error("Missing Pet Trading Store root element");
+  throw new Error("Missing PetTrading Platform root element");
 }
 
 createRoot(root).render(

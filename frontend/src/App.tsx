@@ -13,7 +13,7 @@ export function App() {
   return (
     <>
       <header className="app-header">
-        <h1>Pet Trading Store</h1>
+        <h1>PetTrading Platform</h1>
         {featureRoutes.length > 0 && (
           <nav aria-label="Features">
             <ul>
