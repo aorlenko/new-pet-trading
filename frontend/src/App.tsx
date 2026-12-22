@@ -1,5 +1,6 @@
 import { Link, Route, Routes } from "react-router";
 import { featureRoutes, workspaceContributions } from "./featureRegistry";
+import "./header.css";
 
 function Workspace() {
   if (workspaceContributions.length === 0) {
@@ -13,7 +14,10 @@ export function App() {
   return (
     <>
       <header className="app-header">
-        <h1>PetTrading Platform</h1>
+        <div className="platform-title">
+          <h1>PetTrading Platform</h1>
+          <span className="beta-badge">Beta</span>
+        </div>
         {featureRoutes.length > 0 && (
           <nav aria-label="Features">
             <ul>
