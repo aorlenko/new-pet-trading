@@ -1,0 +1,322 @@
+public partial class Api
+{
+    [Fact]
+    public void CreateRefreshCloseAndRelist()
+    {
+        Setup("fresh");
+        Pet("expired", years: 30);
+        Pet("other", "b");
+        var seller = Listen("a");
+        var viewer = Listen("b");
+        const string state = "/test/listing-state/expired";
+        var before = Call("a", state)["pet"];
+        Call("-", "listings", 401, new { petId = "expired", askingPrice = 55 });
+        foreach (var raw in new[] { "", "{", "null", "[]", "{}", """{"petId":"expired","askingPrice":"55"}""",
+            """{"petId":"expired","askingPrice":1e999}""", """{"petId":"","askingPrice":55}""",
+            """{"petId":"expired","askingPrice":55,"sellerId":"trader-b"}""" })
+            Same("invalid_listing_request", Call("a", "listings", 400, raw)["code"]);
+        foreach (var (petId, askingPrice, status, code) in new[] {
+            ("expired", 0, 400, "invalid_listing_request"), ("expired", -1, 400, "invalid_listing_request"),
+            ("other", 55, 403, "pet_not_owned"), ("unknown", 55, 404, "pet_not_found") })
+            Same(code, Call("a", "listings", status, new { petId, askingPrice })["code"]);
+        var first = ListPet("expired", askingPrice: 55.25m);
+        Selectors(seller, "marketView petAnalysis traderPanel");
+        Selectors(viewer, "marketView petAnalysis");
+        Same(before!, Call("a", state)["pet"]);
+        Same("listing_already_active", Call("a", "listings", 409, new { petId = "expired", askingPrice = 1 })["code"]);
+        Post("a", "/test/listing-refresh-barrier", 204);
+        Selectors(seller, "leaderboard");
+        Selectors(viewer, "leaderboard");
+        ListPet("fresh");
+        var path = "/test/listing/" + first;
+        Same(true, Post("a", path + "/false"));
+        Same(first, Call("a", state)["activeListings"]![0]!["listingId"]);
+        Same(true, Post("a", path + "/true"));
+        Assert.Empty(Call("a", state)["activeListings"]!.AsArray());
+        Same(false, Call("a", path)["isActive"]);
+        var second = ListPet("expired");
+        Assert.NotEqual(first, second);
+        Same(false, Post("a", path + "/true"));
+        Same(second, Call("a", state)["activeListings"]![0]!["listingId"]);
+        Same("expired", Call("a", "/test/listings/trader-a")[0]);
+    }
+
+    [Fact]
+    public async Task ConcurrentListingsLeaveOneActiveRow()
+    {
+        Setup("race");
+        JsonNode Create() => Call("a", "listings", 0, new { petId = "race", askingPrice = 1 });
+        Assert.Equal(new[] { 201, 409 }, (await Race(Create, Create)).Order());
+        Assert.Single(Call("a", "/test/listing-state/race")["activeListings"]!.AsArray());
+        Assert.Throws<Microsoft.Data.Sqlite.SqliteException>(() =>
+            Sql("INSERT INTO Listings SELECT 'duplicate',PetId,SellerId,AskingPrice,ListedAt,1 FROM Listings"));
+    }
+
+    static string Withdraw(string listing) => $"listings/{listing}/withdraw";
+    static string Accept(string bid) => $"bids/{bid}/accept";
+
+    [Fact]
+    public void SellerWithdrawsAndRelistsPoodle()
+    {
+        Setup("pet");
+        var listingId = ListPet("pet");
+        var bidId = Bid(listingId, 40);
+        var owner = Listen("a");
+        var buyer = Listen("b");
+        var other = Listen("c");
+        Call("c", "pets/pet/lifecycle");
+        Post("-", Withdraw(listingId), 401);
+        foreach (var who in new[] { "b", "c" })
+            Same("listing_not_yours", Post(who, Withdraw(listingId), 403)["code"]);
+        Same("listing_not_found", Post("a", Withdraw("missing"), 404)["code"]);
+        Same("invalid_listing_id", Post("a", Withdraw("%20"), 400)["code"]);
+        Cash("b", 60, 40);
+        Same(new { listingId, petId = "pet", status = "withdrawn" }, Post("a", Withdraw(listingId)));
+        Selectors(owner, "leaderboard marketView petAnalysis sellerActiveBid traderPanel");
+        Selectors(buyer, "leaderboard marketView notifications ownBids petAnalysis petLifecycle traderPanel");
+        Selectors(other, "leaderboard marketView petAnalysis petLifecycle");
+        Cash("b", 100, 0);
+        Cash("a", 100, 0);
+        Call("a", "pets/pet/lifecycle");
+        Call("c", "pets/pet/lifecycle", 404);
+        Same(new[] { new { bidId, listingId, petId = "pet", amount = 40, status = "rejected", reason = "listing withdrawn" } },
+            Call("b", "me/bids")["bids"]);
+        Assert.Contains(Notices("b"), x => (string?)x!["message"] == "Your $40 bid on the Poodle was rejected because Trader A withdrew the listing.");
+        var relisted = ListPet("pet");
+        Assert.NotEqual(listingId, relisted);
+        Same("listing_not_active", Post("a", Withdraw(listingId), 409)["code"]);
+        Assert.Equal(relisted, Sql("SELECT ListingId FROM Listings WHERE IsActive=1"));
+        Assert.Equal(0L, Sql("SELECT COUNT(*) FROM Bids WHERE ListingId=$p0", relisted));
+        Assert.Equal(1L, Sql("SELECT COUNT(*) FROM BidNotices WHERE Kind='bidRejected'"));
+    }
+
+    [Fact]
+    public void WithdrawalWithoutBidsOnlyClosesListing()
+    {
+        Setup("pet");
+        var listing = ListPet("pet");
+        var owner = Listen("a");
+        var other = Listen("b");
+        Post("a", Withdraw(listing));
+        Selectors(owner, "marketView petAnalysis sellerActiveBid traderPanel");
+        Selectors(other, "marketView petAnalysis petLifecycle");
+        Cash("a", 100, 0);
+        Assert.Equal(0L, Sql("SELECT COUNT(*) FROM BidNotices"));
+        Assert.Equal(0L, Sql("SELECT COUNT(*) FROM Bids"));
+    }
+
+    void FailNotice(string kind) => Sql($"CREATE TRIGGER FailNotice BEFORE INSERT ON BidNotices WHEN NEW.Kind='{kind}' BEGIN SELECT RAISE(ABORT,'test failure'); END");
+
+    [Fact]
+    public void NoticeFailureRollsBackWithdrawalAndRetryReleasesOnlyOneBid()
+    {
+        Setup("pet", "other");
+        var listing = ListPet("pet");
+        var first = Bid(listing, 40);
+        var second = Bid(ListPet("other"), 15);
+        FailNotice("bidRejected");
+        Post("a", Withdraw(listing), 500);
+        Assert.Equal(1L, Sql("SELECT IsActive FROM Listings WHERE ListingId=$p0", listing));
+        Assert.Equal("Active", Sql("SELECT Status FROM Bids WHERE BidId=$p0", first));
+        Cash("b", 45, 55);
+        Assert.Equal(0L, Sql("SELECT COUNT(*) FROM BidNotices WHERE Kind='bidRejected'"));
+        Sql("DROP TRIGGER FailNotice");
+        Post("a", Withdraw(listing));
+        Cash("b", 85, 15);
+        Assert.Equal("Active", Sql("SELECT Status FROM Bids WHERE BidId=$p0", second));
+    }
+
+    [Fact]
+    public async Task ConcurrentWithdrawalsWithZeroBidHaveOneEffect()
+    {
+        Setup();
+        Pet("old", years: 30);
+        var listing = ListPet("old");
+        Bid(listing, 0);
+        var owner = Listen("a");
+        JsonNode Close() => Post("a", Withdraw(listing), 0);
+        Assert.Equal(new[] { 200, 409 }, (await Race(Close, Close)).Order());
+        Cash("b", 100, 0);
+        Assert.Equal(1L, Sql("SELECT COUNT(*) FROM BidNotices WHERE Kind='bidRejected'"));
+        Assert.DoesNotContain("leaderboard", Frame(owner));
+    }
+
+    [Fact]
+    public void WithdrawalUsesLatestSettledPriceForLeaderboard()
+    {
+        Setup("pet");
+        Post("a", Accept(Bid(ListPet("pet"), 30, "c")));
+        Post("c", Accept(Bid(ListPet("pet", "c"), 40, "a")));
+        var listing = ListPet("pet");
+        Bid(listing, 40);
+        var reader = Listen("a");
+        Post("a", Withdraw(listing));
+        Assert.DoesNotContain("leaderboard", Frame(reader));
+    }
+
+    [Fact]
+    public void MarketRequiresAuthentication()
+    {
+        Start();
+        Call("-", "market/listings", 401);
+        Call("-", "listings/unknown/analysis", 401);
+    }
+
+    [Fact]
+    public void MarketOrderHistoryAnalysisAndClosure()
+    {
+        Start();
+        const string market = "market/listings";
+        JsonNode Analyze(string id, int status = 200) => Call("c", $"listings/{id}/analysis", status);
+        Assert.Empty(Call("c", market)["listings"]!.AsArray());
+        var pet = (string)Call("a", Purchase, 200, Order(("Poodle", 1)))["pets"]![0]!["petId"]!;
+        Sql("UPDATE Pets SET CreatedAt=$p0", DateTimeOffset.UtcNow.AddDays(-730.5));
+        Pet("other", desirability: 9);
+        Pet("old", "a", 11, 70, 6, "bulldog");
+        Sql("UPDATE BreedSupply SET Remaining=0 WHERE BreedId='bulldog'");
+        Sql("INSERT INTO PetTradePrices (PetId,Price) VALUES ('other','60')");
+        var first = ListPet("old");
+        Post("a", Accept(Bid(first, 40)));
+        Analyze(first, 404);
+        var second = ListPet("old", "b", 55);
+        Post("b", Accept(Bid(second, 45.25m, "a")));
+        Analyze(second, 404);
+        var bulldog = ListPet("old");
+        var poodle = ListPet(pet, "a", 75.5m);
+        Bid(poodle, 70);
+        var rows = Call("c", market)["listings"]!.AsArray();
+        Assert.Equal(2, rows.Count);
+        Same(poodle, rows[0]!["listing"]!["listingId"]);
+        Same(bulldog, rows[1]!["listing"]!["listingId"]);
+        Assert.Null(rows[0]!["mostRecentTradePrice"]);
+        Same(2, rows[0]!["newSupplyCount"]);
+        Same(0, rows[1]!["newSupplyCount"]);
+        Same(45.25m, rows[1]!["mostRecentTradePrice"]);
+        foreach (var (listing, breedName, maintenanceCost, age, petId, lifespanYears, health, desirability, intrinsicValue, expired) in new[] {
+            (poodle, "Poodle", 6, 2, pet, 14, 100, 9, 84.86m, false),
+            (bulldog, "Bulldog", 7, 11, "old", 10, 70, 6, 0m, true) })
+        {
+            var analysis = Analyze(listing);
+            var metrics = analysis["pet"]!.AsObject();
+            Assert.InRange((double)metrics["ageYears"]!, age, age + 0.0001);
+            metrics.Remove("ageYears");
+            Same(new { breedName, maintenanceCost, pet = new { petId, breedId = breedName.ToLowerInvariant(),
+                lifespanYears, health, desirability, intrinsicValue, expired } }, analysis);
+        }
+        Same("invalidListingId", Analyze("%20", 400)["code"]);
+        Same("listingNotFound", Analyze("unknown", 404)["code"]);
+        Analyze(poodle.ToUpperInvariant(), 404);
+        Post("a", Withdraw(poodle));
+        Same(bulldog, Assert.Single(Call("c", market)["listings"]!.AsArray())!["listing"]!["listingId"]);
+        var relisted = ListPet(pet, "a", 80);
+        Assert.NotEqual(poodle, relisted);
+        Analyze(poodle, 404);
+        Analyze(relisted);
+    }
+
+    static void CheckPanel(JsonNode panel, decimal available, decimal locked, params (string id, decimal value)[] pets)
+    {
+        Assert.Equal(4, panel.AsObject().Count);
+        Same(available, panel["availableCash"]);
+        Same(locked, panel["lockedCash"]);
+        Same(available + locked + pets.Sum(p => p.value), panel["totalPortfolioValue"]);
+        var rows = panel["inventory"]!.AsArray().ToDictionary(x => (string)x!["lifecycle"]!["petId"]!);
+        Assert.Equal(pets.Length, rows.Count);
+        foreach (var (id, value) in pets) Same(value, rows[id]!["marketValue"]);
+    }
+
+    [Fact]
+    public void ScopedPanelAndMarketValuePrecedence()
+    {
+        Setup("live");
+        Pet("retail", years: 30);
+        Pet("traded", "b", 30);
+        Pet("private", "b", 30);
+        Same("authenticationRequired", Call("-", Panel, 401)["code"]);
+        Post("b", Accept(Bid(ListPet("traded", "b"), 25, "a")));
+        var listingId = ListPet("retail", "a", 60);
+        var bid = Bid(listingId, 12);
+        var panel = Call("a", Panel + "?traderId=trader-b", inspect: r =>
+            Assert.True(r.Headers.CacheControl!.Private && r.Headers.CacheControl.NoStore));
+        var rows = panel["inventory"]!.AsArray().ToDictionary(x => (string)x!["lifecycle"]!["petId"]!);
+        var intrinsic = (decimal)rows["live"]!["lifecycle"]!["intrinsicValue"]!;
+        Assert.True(intrinsic > 0);
+        Same(new { listingId, askingPrice = 60 }, rows["retail"]!["activeListing"]);
+        Assert.False(rows["live"]!.AsObject().ContainsKey("activeListing"));
+        CheckPanel(panel, 75, 0, ("retail", 12), ("live", intrinsic), ("traded", 25));
+        CheckPanel(Call("b", Panel), 113, 12, ("private", 0));
+        Post("b", $"bids/{bid}/withdraw");
+        CheckPanel(Call("a", Panel), 75, 0, ("retail", 0), ("live", intrinsic), ("traded", 25));
+        CheckPanel(Call("b", Panel), 125, 0, ("private", 0));
+        var free = Bid(ListPet("traded"), 0);
+        CheckPanel(Call("a", Panel), 75, 0, ("retail", 0), ("live", intrinsic), ("traded", 0));
+        Post("a", Accept(free));
+        CheckPanel(Call("b", Panel), 125, 0, ("private", 0), ("traded", 0));
+    }
+
+    [Fact]
+    public void NoInventoryCapAndEmptyPanel()
+    {
+        Setup();
+        Sql("""
+            WITH RECURSIVE ids(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM ids WHERE n<1024)
+            INSERT INTO Pets (Id,BreedId,OwnerId,CreatedAt,Health,Desirability)
+            SELECT 'pet-'||n,'poodle','trader-a','2000-01-01 00:00:00+00:00','100','8' FROM ids
+            """);
+        CheckPanel(Call("a", Panel), 100, 0, Enumerable.Range(0,1025).Select(i => ($"pet-{i}", 0m)).ToArray());
+        CheckPanel(Call("b", Panel), 100, 0);
+    }
+
+    [Fact]
+    public async Task ReadsDuringSaleMatchACompleteSnapshot()
+    {
+        Setup();
+        Pet("sale", years: 30);
+        var bid = Bid(ListPet("sale"), 12);
+        CheckPanel(Call("a", Panel), 100, 0, ("sale", 12));
+        var sale = Task.Run(() => Post("a", Accept(bid)));
+        for (int i = 0; i < 12; i++)
+        {
+            var panel = Call("a", Panel);
+            if (panel["inventory"]!.AsArray().Count > 0) CheckPanel(panel, 100, 0, ("sale", 12));
+            else CheckPanel(panel, 112, 0);
+        }
+        await sale;
+        CheckPanel(Call("a", Panel), 112, 0);
+    }
+
+    [Fact]
+    public void LeaderboardRequiresValidSession()
+    {
+        Start();
+        Call("-", "leaderboard", 401);
+        clients["-"].DefaultRequestHeaders.Add("Cookie", "trading-pets-session=invalid");
+        Call("-", "leaderboard", 401);
+    }
+
+    [Fact]
+    public void LeaderboardSharesOnlyNamesAndTotalsAcrossTrades()
+    {
+        Start();
+        Pet("sale", years: 30);
+        void Totals(decimal seller)
+        {
+            var expected = new[] { seller, 500m, 450m };
+            foreach (var user in new[] { "a", "b", "c" })
+            {
+                Same(expected[user[0] - 'a'], Call(user, Panel)["totalPortfolioValue"]);
+                var result = Call(user, "leaderboard", inspect: r => Assert.True(r.Headers.CacheControl!.NoStore));
+                Assert.Single(result.AsObject());
+                var rows = result["entries"]!.AsArray().OrderBy(x => (string?)x!["traderName"]).ToArray();
+                Assert.Equal(3, rows.Length);
+                for (int i = 0; i < 3; i++)
+                    Same(new { traderName = "Trader " + (char)('A'+i), totalPortfolioValue = expected[i] }, rows[i]);
+            }
+        }
+        Totals(470);
+        var bid = Bid(ListPet("sale"), 12.5m);
+        Totals(482.5m);
+        Post("a", Accept(bid));
+        Totals(482.5m);
+    }
+}
