@@ -75,6 +75,7 @@ public partial class Api
         Assert.Equal(shared, Frame(b));
         Assert.Equal("traderPanel", Assert.Single(Frame(b)));
         Assert.Equal(shared, Frame(a));
+        Barrier([a, b]);
         Assert.Equal(0L, Sql("SELECT Remaining FROM BreedSupply WHERE BreedId='labrador'"));
         Assert.Equal(2L, Sql("SELECT Remaining FROM BreedSupply WHERE BreedId='goldfish'"));
     }

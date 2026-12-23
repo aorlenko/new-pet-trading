@@ -86,7 +86,7 @@ public partial class Api : IDisposable
         Assert.True(status == 0 || (int)response.StatusCode == status,
             $"{path} expected {status}, received {response.StatusCode} {content}");
         inspect?.Invoke(response);
-        if (status == 0) return (int)response.StatusCode;
+        if (status == 0 && inspect == null) return (int)response.StatusCode;
         return response.Content.Headers.ContentType?.MediaType == "application/json" && content.Length > 0
             ? JsonNode.Parse(content)! : new JsonObject();
     }
@@ -188,15 +188,30 @@ public partial class Api : IDisposable
         Same(new { listingId, petId, sellerId = "trader-" + who, askingPrice, listedAt }, listing);
         return listing;
     }
-    string Bid(string id, decimal amount, string who = "b") =>
-        Call(who, $"listings/{id}/bids", 201, new { amount })["bidId"]!.ToString();
-    static async Task<int[]> Race(Func<JsonNode> first, Func<JsonNode> second)
+    string Bid(string id, decimal amount, string who = "b")
+    {
+        var result = Call(who, $"listings/{id}/bids", 201, new { amount });
+        Same("active", result["status"]);
+        return (string)result["bidId"]!;
+    }
+
+    JsonNode RaceRequest(string path, object? body = null)
+    {
+        int status = 0;
+        var response = Call("a", path, 0, body, "POST", r => status = (int)r.StatusCode);
+        return new JsonObject { ["status"] = status, ["body"] = response };
+    }
+
+    static async Task<int[]> Race(Func<JsonNode> first, Func<JsonNode> second) =>
+        (await RaceResponses(first, second)).Select(node => (int)node).ToArray();
+
+    static async Task<JsonNode[]> RaceResponses(Func<JsonNode> first, Func<JsonNode> second)
     {
         using var gate = new Barrier(2);
-        Task<int> Run(Func<JsonNode> act) => Task.Run(() =>
+        Task<JsonNode> Run(Func<JsonNode> act) => Task.Run(() =>
         {
             Assert.True(gate.SignalAndWait(TimeSpan.FromSeconds(10)));
-            return (int)act();
+            return act();
         });
         return await Task.WhenAll(Run(first), Run(second));
     }

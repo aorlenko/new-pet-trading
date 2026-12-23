@@ -37,15 +37,18 @@ public partial class Api
         ListPet("fresh");
         var path = "/test/listing/" + first;
         Same(true, Post("a", path + "/false"));
-        Same(first, Call("a", state)["activeListings"]![0]!["listingId"]);
+        CheckActive(original);
         Same(true, Post("a", path + "/true"));
         Assert.Empty(Call("a", state)["activeListings"]!.AsArray());
-        Same(false, Call("a", path)["isActive"]);
+        var closed = original.DeepClone();
+        closed["isActive"] = false;
+        Same(closed, Call("a", path));
         var second = CreateListing("expired", "a", 65);
         Assert.NotEqual(first, second["listingId"]!.GetValue<string>());
         Assert.True(second["listedAt"]!.GetValue<DateTimeOffset>() >= original["listedAt"]!.GetValue<DateTimeOffset>());
         Same(false, Post("a", path + "/true"));
         CheckActive(second);
+        Same(closed, Call("a", path));
         Same("expired", Call("a", "/test/listings/trader-a")[0]);
     }
 
@@ -53,9 +56,15 @@ public partial class Api
     public async Task ConcurrentListingsLeaveOneActiveRow()
     {
         Setup("race");
-        JsonNode Create() => Call("a", "listings", 0, new { petId = "race", askingPrice = 1 });
-        Assert.Equal(new[] { 201, 409 }, (await Race(Create, Create)).Order());
-        Assert.Single(Call("a", "/test/listing-state/race")["activeListings"]!.AsArray());
+        JsonNode Create(decimal askingPrice) => RaceRequest("listings", new { petId = "race", askingPrice });
+        var results = await RaceResponses(() => Create(1), () => Create(2));
+        var winner = Assert.Single(results, r => (int)r["status"]! == 201);
+        var loser = Assert.Single(results, r => (int)r["status"]! == 409);
+        Same("listing_already_active", loser["body"]!["code"]);
+        var row = winner["body"]!.DeepClone();
+        Same(winner == results[0] ? 1 : 2, row["askingPrice"]);
+        row["isActive"] = true;
+        Same(row, Assert.Single(Call("a", "/test/listing-state/race")["activeListings"]!.AsArray()));
         Assert.Throws<Microsoft.Data.Sqlite.SqliteException>(() =>
             Sql("INSERT INTO Listings SELECT 'duplicate',PetId,SellerId,AskingPrice,ListedAt,1 FROM Listings"));
     }
@@ -78,6 +87,7 @@ public partial class Api
             Same("listing_not_yours", Post(who, Withdraw(listingId), 403)["code"]);
         Same("listing_not_found", Post("a", Withdraw("missing"), 404)["code"]);
         Same("invalid_listing_id", Post("a", Withdraw("%20"), 400)["code"]);
+        Barrier([owner, buyer, other]);
         Cash("b", 60, 40);
         Same(new { listingId, petId = "pet", status = "withdrawn" }, Post("a", Withdraw(listingId)));
         Selectors(owner, "leaderboard marketView petAnalysis sellerActiveBid traderPanel");
@@ -90,9 +100,12 @@ public partial class Api
         Same(new[] { new { bidId, listingId, petId = "pet", amount = 40, status = "rejected", reason = "listing withdrawn" } },
             Call("b", "me/bids")["bids"]);
         Assert.Contains(Notices("b"), x => (string?)x!["message"] == "Your $40 bid on the Poodle was rejected because Trader A withdrew the listing.");
+        Barrier([owner, buyer, other]);
         var relisted = ListPet("pet");
+        var staleReaders = Subscribe();
         Assert.NotEqual(listingId, relisted);
         Same("listing_not_active", Post("a", Withdraw(listingId), 409)["code"]);
+        Barrier(staleReaders);
         Assert.Equal(relisted, Sql("SELECT ListingId FROM Listings WHERE IsActive=1"));
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM Bids WHERE ListingId=$p0", relisted));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM BidNotices WHERE Kind='bidRejected'"));
@@ -105,9 +118,12 @@ public partial class Api
         var listing = ListPet("pet");
         var owner = Listen("a");
         var other = Listen("b");
+        var third = Listen("c");
         Post("a", Withdraw(listing));
         Selectors(owner, "marketView petAnalysis sellerActiveBid traderPanel");
         Selectors(other, "marketView petAnalysis petLifecycle");
+        Selectors(third, "marketView petAnalysis petLifecycle");
+        Barrier([owner, other, third]);
         Cash("a", 100, 0);
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM BidNotices"));
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM Bids"));
@@ -143,12 +159,20 @@ public partial class Api
         Pet("old", years: 30);
         var listing = ListPet("old");
         Bid(listing, 0);
-        var owner = Listen("a");
+        var readers = Subscribe();
         JsonNode Close() => Post("a", Withdraw(listing), 0);
         Assert.Equal(new[] { 200, 409 }, (await Race(Close, Close)).Order());
         Cash("b", 100, 0);
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM BidNotices WHERE Kind='bidRejected'"));
-        Assert.DoesNotContain("leaderboard", Frame(owner));
+        CheckWithdrawalRefresh(readers);
+    }
+
+    void CheckWithdrawalRefresh(StreamReader[] readers)
+    {
+        Frames(readers, "marketView petAnalysis sellerActiveBid traderPanel",
+            "marketView notifications ownBids petAnalysis petLifecycle traderPanel",
+            "marketView petAnalysis petLifecycle");
+        Barrier(readers);
     }
 
     [Fact]
@@ -159,9 +183,9 @@ public partial class Api
         Post("c", Accept(Bid(ListPet("pet", "c"), 40, "a")));
         var listing = ListPet("pet");
         Bid(listing, 40);
-        var reader = Listen("a");
+        var readers = Subscribe();
         Post("a", Withdraw(listing));
-        Assert.DoesNotContain("leaderboard", Frame(reader));
+        CheckWithdrawalRefresh(readers);
     }
 
     [Fact]
@@ -295,13 +319,19 @@ public partial class Api
     {
         Setup();
         Pet("sale", years: 30);
-        var bid = Bid(ListPet("sale"), 12);
-        CheckPanel(Call("a", Panel), 100, 0, ("sale", 12));
+        var listingId = ListPet("sale");
+        var bid = Bid(listingId, 12);
+        void BeforeSale(JsonNode panel)
+        {
+            CheckPanel(panel, 100, 0, ("sale", 12));
+            Same(new { listingId, askingPrice = 50 }, panel["inventory"]![0]!["activeListing"]);
+        }
+        BeforeSale(Call("a", Panel));
         var sale = Task.Run(() => Post("a", Accept(bid)));
         for (int i = 0; i < 12; i++)
         {
             var panel = Call("a", Panel);
-            if (panel["inventory"]!.AsArray().Count > 0) CheckPanel(panel, 100, 0, ("sale", 12));
+            if (panel["inventory"]!.AsArray().Count > 0) BeforeSale(panel);
             else CheckPanel(panel, 112, 0);
         }
         await sale;

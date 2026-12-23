@@ -77,20 +77,24 @@ public partial class Api
     {
         var (first, second, third) = Listings();
         Bid(first, 35, "c");
-        var reader = Listen("c");
+        var readers = Subscribe();
         var error = Call("c", Offers(second), 422, new { amount = 66 });
         Same("insufficient_available_cash", error["code"]);
         Same("insufficient available cash", error["bid"]!["reason"]);
         Assert.Contains(Own("c"), row => JsonNode.DeepEquals(row, error["bid"]));
         Same("bidRejected", Notices("c").Last()!["kind"]);
-        Selectors(reader, "notifications ownBids");
+        Selectors(readers[2], "notifications ownBids");
+        Barrier(readers);
         Cash("c", 65, 35);
         Call("a", Active(second), 204);
         Bid(second, 65, "c");
         Cash("c", 0, 100);
-        Selectors(reader, BuyerChange);
+        Frames(readers, SellerChange, "leaderboard", BuyerChange);
+        Barrier(readers);
         Bid(third, 0, "c");
-        Selectors(reader, "notifications ownBids");
+        Selectors(readers[0], "notifications sellerActiveBid");
+        Selectors(readers[2], "notifications ownBids");
+        Barrier(readers);
         Cash("c", 0, 100);
     }
 
@@ -116,9 +120,11 @@ public partial class Api
         JsonNode Apply(int a, int b, int status) =>
             Call("c", "/test/batch", status, new[] { Entry(first, a), Entry(second, b) });
         var readers = Subscribe();
+        var balances = Balances();
         foreach (var (a,b,status) in new[] { (50,39,409), (50,40,409), (60,41,422) })
         {
             var result = Apply(a,b,status);
+            Assert.Equal(balances, Balances());
             if (status == 409) Same(1, result["bidIndex"]);
             else Assert.Null(result["bidIndex"]);
             Cash("b", 60, 40);
@@ -145,7 +151,8 @@ public partial class Api
         Same(bid, Call("a", Active(first))["bidId"]);
         Post("a", path + "true");
         Cash("b", 100, 0);
-        Same("listing withdrawn", Assert.Single(Own("b"))!["reason"]);
+        Same(new { bidId = bid, listingId = first, petId = "first", amount = 40,
+            status = "rejected", reason = "listing withdrawn" }, Assert.Single(Own("b")));
         Call("a", Active(first), 409);
         Call("c", Active(first), 404);
         Bid(second, 45);
@@ -159,7 +166,7 @@ public partial class Api
     public void BatchReplacesAndCreatesInRequestOrder()
     {
         var (first, second, _) = Listings();
-        Bid(second, 40);
+        var incumbent = Bid(second, 40);
         var readers = Subscribe();
         var result = Call("c", Batch, 201, new { bids = new[] { Entry(second, 60), Entry(first, 40) } });
         var created = result["bids"]!.AsArray();
@@ -173,7 +180,8 @@ public partial class Api
             Same(new { bidId, listingId, petId, amount, status = "active" }, created[index]);
             Assert.Contains(own, item => JsonNode.DeepEquals(item, created[index]));
         }
-        Same("outbid", Assert.Single(Own("b"))!["status"]);
+        Same(new { bidId = incumbent, listingId = second, petId = "second", amount = 40,
+            status = "outbid" }, Assert.Single(Own("b")));
         Cash("b", 100, 0);
         Cash("c", 0, 100);
         Assert.Equal(new[] { "bidHighest", "bidOutbid" }, Notices("b").Select(x => (string)x!["kind"]!));
@@ -193,6 +201,16 @@ public partial class Api
     {
         Post("a", "test/refresh-barrier", 204);
         foreach (var reader in readers) Selectors(reader, "marketView");
+    }
+
+    string[] Balances() => SnapshotRows("SELECT * FROM TraderCashPositions ORDER BY TraderId");
+
+    void TradePrice(string petId, decimal expected)
+    {
+        Assert.Equal(1L, Sql("SELECT COUNT(*) FROM PetTradePrices"));
+        Assert.Equal(petId, Sql("SELECT PetId FROM PetTradePrices"));
+        var price = Assert.IsType<string>(Sql("SELECT Price FROM PetTradePrices"));
+        Assert.Equal(expected, decimal.Parse(price, System.Globalization.CultureInfo.InvariantCulture));
     }
 
     string[] SnapshotRows(string query)
@@ -221,6 +239,7 @@ public partial class Api
         var readers = Subscribe();
         const string bids = "SELECT * FROM Bids ORDER BY rowid";
         const string notices = "SELECT * FROM BidNotices ORDER BY rowid";
+        var balances = Balances();
         var originalBids = SnapshotRows(bids);
         var originalNotices = SnapshotRows(notices);
         var entry = Entry(first, 40);
@@ -234,6 +253,7 @@ public partial class Api
             (new[] { entry, Entry(second, 45) }, "a", 403, "own_pet", 0) })
         {
             Refused(Call(user, Batch, status, new { bids = list }), code, index < 0 ? null : index);
+            Assert.Equal(balances, Balances());
             Assert.Equal(originalBids, SnapshotRows(bids));
             Assert.Equal(originalNotices, SnapshotRows(notices));
             Cash("b", 60, 40);
@@ -248,13 +268,21 @@ public partial class Api
         var (first, second, _) = Listings();
         var readers = Subscribe();
         var entry = Entry(first, 40);
+        var balances = Balances();
         Refused(Call("-", Batch, 401, new { bids = new[] { entry, Entry(second, 45) } }), "trader_credentials_required");
+        Assert.Equal(balances, Balances());
         foreach (var raw in new[] { "{", """{"bids":null}""", """{"bids":[],"bids":[]}""", """{"bids":[],"buyerId":"trader-a"}""" })
+        {
             Refused(Call("c", Batch, 400, raw), "invalid_request");
+            Assert.Equal(balances, Balances());
+        }
         foreach (var bad in new object?[] { null, new { }, new { listingId = second, amount = "45" },
             Entry(second, -1), new { listingId = second, amount = (int?)null }, Entry(" ", 45),
             new { listingId = second, amount = 45, unknown = true } })
+        {
             Refused(Call("c", Batch, 400, new { bids = new[] { entry, bad } }), "invalid_request", 1);
+            Assert.Equal(balances, Balances());
+        }
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM Bids"));
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM BidNotices"));
         Cash("c", 100, 0);
@@ -369,7 +397,7 @@ public partial class Api
     [Fact]
     public async Task ExpiredPoodleSettlesOnceWithPrivateNoticesAndScopedRefresh()
     {
-        Setup();
+        Setup("current");
         Pet("expired", years: 30);
         var listing = ListPet("expired");
         var bid = Bid(listing, 50);
@@ -378,15 +406,22 @@ public partial class Api
         foreach (var user in new[] { "b", "c" })
             Same("bid_not_found", Post(user, Accept(bid), 404)["code"]);
         var readers = Subscribe();
-        JsonNode Settle() => Post("a", Accept(bid), 0);
-        Assert.Equal(new[] { 200, 409 }, (await Race(Settle, Settle)).Order());
+        JsonNode Settle() => RaceRequest(Accept(bid));
+        var results = await RaceResponses(Settle, Settle);
+        Same(new { bidId = bid, listingId = listing, petId = "expired", sellerTraderId = "trader-a",
+            buyerTraderId = "trader-b", price = 50, mostRecentSecondaryMarketTradePrice = 50 },
+            Assert.Single(results, r => (int)r["status"]! == 200)["body"]);
+        Same(new { code = "bid_inactive", message = "The bid is no longer active." },
+            Assert.Single(results, r => (int)r["status"]! == 409)["body"]);
         Same("bid_inactive", Post("a", Accept(bid), 409)["code"]);
         Frames(readers, SharedSale + " sellerActiveBid traderPanel notifications",
             SharedSale + " ownBids traderPanel notifications", SharedSale);
-        Assert.Equal("trader-b", Sql("SELECT OwnerId FROM Pets"));
+        Barrier(readers);
+        Assert.Equal(new[] { """["current","trader-a"]""", """["expired","trader-b"]""" },
+            SnapshotRows("SELECT Id, OwnerId FROM Pets ORDER BY Id"));
         Assert.Equal(0L, Sql("SELECT IsActive FROM Listings"));
         Assert.Equal("Settled", Sql("SELECT Status FROM Bids"));
-        Assert.Equal(50L, Sql("SELECT CAST(Price AS INTEGER) FROM PetTradePrices"));
+        TradePrice("expired", 50);
         Cash("a", 150, 0);
         Cash("b", 50, 0);
         Cash("c", 100, 0);
@@ -395,6 +430,8 @@ public partial class Api
             var notice = Assert.Single(Notices(user), x => (string?)x!["kind"] == "bidAccepted")!;
             Same(new { petId = "expired", breed = "Poodle" }, notice["pet"]);
             Same(50, notice["price"]);
+            Same(user == "a" ? "You accepted Trader B's $50 bid on your Poodle."
+                : "Trader A accepted your $50 bid on the Poodle.", notice["message"]);
             Same(user == "a" ? "Trader B" : "Trader A", notice["counterparty"]);
         }
         Assert.Empty(Notices("c"));
@@ -408,17 +445,25 @@ public partial class Api
         var listingId = ListPet("current");
         var old = Bid(listingId, 20);
         var bidId = Bid(listingId, 25, "c");
+        var pending = Balances();
         Same("bid_inactive", Post("a", Accept(old), 409)["code"]);
+        Assert.Equal(pending, Balances());
         Cash("b", 100, 0);
         Cash("c", 75, 25);
         Same(new { bidId, listingId, petId = "current", sellerTraderId = "trader-a", buyerTraderId = "trader-c",
             price = 25, mostRecentSecondaryMarketTradePrice = 25 }, Post("a", Accept(bidId)));
+        TradePrice("current", 25);
+        Cash("a", 125, 0);
+        Cash("b", 100, 0);
+        Cash("c", 75, 0);
+        var balances = Balances();
         var free = Bid(ListPet("current", "c"), 0, "a");
         var readers = Subscribe();
         Post("c", Accept(free));
         Frames(readers, SharedSale + " ownBids traderPanel notifications", SharedSale,
             SharedSale + " sellerActiveBid traderPanel notifications");
-        Assert.Equal(0L, Sql("SELECT CAST(Price AS INTEGER) FROM PetTradePrices"));
+        TradePrice("current", 0);
+        Assert.Equal(balances, Balances());
         Assert.Equal("trader-a", Sql("SELECT OwnerId FROM Pets"));
     }
 
@@ -428,8 +473,11 @@ public partial class Api
         Setup("current");
         var bid = Bid(ListPet("current"), 50);
         var readers = Subscribe();
+        var balances = Balances();
         FailNotice("bidAccepted");
         Post("a", Accept(bid), 500);
+        Assert.Equal(balances, Balances());
+        Barrier(readers);
         Assert.Equal(1L, Sql("SELECT IsActive FROM Listings"));
         Assert.Equal("Active", Sql("SELECT Status FROM Bids"));
         Assert.Equal("trader-a", Sql("SELECT OwnerId FROM Pets"));
