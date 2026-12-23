@@ -12,4 +12,4 @@ On private HTTP and SSE endpoints, apply `.RequireAuthorization(TraderAuthentica
 
 The frontend identity client signs in, reads the current Trader, and signs out through the same-origin session endpoint. A relative `EventSource` URL under `/api` sends the session cookie automatically. Close and recreate the stream when the active Trader changes.
 
-Run `docker compose up --build` from the repository root, then run `python backend/Identity/tests/test_identity.py http://127.0.0.1:5173` in another shell to verify the identity flow through the frontend proxy.
+Run `dotnet test tests/Backend --filter FullyQualifiedName~Identity` from the repository root to verify session identity against a disposable API.
