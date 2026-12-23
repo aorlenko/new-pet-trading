@@ -11,7 +11,7 @@ public partial class Api
             var current = Call(user, Session + "?traderId=" + other, inspect: r => Assert.True(r.Headers.CacheControl!.NoStore));
             Same(new { traderId = "trader-" + user, displayName = "Trader " + user.ToUpperInvariant() }, current);
             Call(user, Session, 204, method: "DELETE");
-            Call(user, Session, 401);
+            ExpectEmpty401(Session, user: user);
             Login(user, user);
             Same(current, Call(user, Session));
         }
@@ -24,10 +24,10 @@ public partial class Api
         foreach (var body in new object[] {
             new { username = "trader-a", password = "pet-b" },
             new { username = "trader-unknown", password = "pet-a" }, new { traderId = "trader-a" } })
-            Call("-", Session, 401, body, inspect: r => Assert.False(r.Headers.Contains("Set-Cookie")));
+            ExpectEmpty401(Session, body, inspect: r => Assert.False(r.Headers.Contains("Set-Cookie")));
         clients["-"].DefaultRequestHeaders.Add("X-Trader-Id", "trader-a");
         clients["-"].DefaultRequestHeaders.Add("Cookie", "trading-pets-session=invalid");
-        Call("-", Session + "?traderId=trader-a", 401, inspect: r => Assert.Null(r.Headers.Location));
+        ExpectEmpty401(Session + "?traderId=trader-a", inspect: r => Assert.Null(r.Headers.Location));
         foreach (var route in new[] { Feed, "leaderboard", "refresh", Panel, "market/listings", "me/bids" })
             Call("-", route, 401);
     }
@@ -155,7 +155,7 @@ public partial class Api
         Start();
         foreach (var path in new[] { "pet-dictionary", "new-supply" })
         {
-            Call("-", path, 401);
+            ExpectEmpty401(path);
             Call("a", path, 405, new { }, "PUT");
         }
         ReferenceData(3);

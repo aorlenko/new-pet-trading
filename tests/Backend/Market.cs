@@ -10,7 +10,7 @@ public partial class Api
         var viewer = Listen("b");
         const string state = "/test/listing-state/expired";
         var before = Call("a", state)["pet"];
-        Call("-", "listings", 401, new { petId = "expired", askingPrice = 55 });
+        ExpectEmpty401("listings", new { petId = "expired", askingPrice = 55 });
         foreach (var raw in new[] { "", "{", "null", "[]", "{}", """{"petId":"expired","askingPrice":"55"}""",
             """{"petId":"expired","askingPrice":1e999}""", """{"petId":"","askingPrice":55}""",
             """{"petId":"expired","askingPrice":55,"sellerId":"trader-b"}""" })
@@ -73,7 +73,7 @@ public partial class Api
         var buyer = Listen("b");
         var other = Listen("c");
         Call("c", "pets/pet/lifecycle");
-        Post("-", Withdraw(listingId), 401);
+        ExpectEmpty401(Withdraw(listingId), method: "POST");
         foreach (var who in new[] { "b", "c" })
             Same("listing_not_yours", Post(who, Withdraw(listingId), 403)["code"]);
         Same("listing_not_found", Post("a", Withdraw("missing"), 404)["code"]);
@@ -166,8 +166,8 @@ public partial class Api
     public void MarketRequiresAuthentication()
     {
         Start();
-        Call("-", "market/listings", 401);
-        Call("-", "listings/unknown/analysis", 401);
+        ExpectEmpty401("market/listings");
+        ExpectEmpty401("listings/unknown/analysis");
     }
 
     [Fact]
@@ -263,6 +263,7 @@ public partial class Api
         }
         Same(new { listingId, askingPrice = 60 }, rows["retail"]!["activeListing"]);
         Assert.False(rows["live"]!.AsObject().ContainsKey("activeListing"));
+        Assert.False(rows["traded"]!.AsObject().ContainsKey("activeListing"));
         CheckPanel(panel, 75, 0, ("retail", 12), ("live", intrinsic), ("traded", 25));
         CheckPanel(Call("b", Panel), 113, 12, ("private", 0));
         Post("b", $"bids/{bid}/withdraw");

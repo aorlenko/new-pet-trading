@@ -91,6 +91,14 @@ public partial class Api : IDisposable
             ? JsonNode.Parse(content)! : new JsonObject();
     }
 
+    void ExpectEmpty401(string path, object? body = null, string? method = null, string user = "-",
+        Action<HttpResponseMessage>? inspect = null) =>
+        Call(user, path, 401, body, method, response =>
+        {
+            Assert.Empty(response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult());
+            inspect?.Invoke(response);
+        });
+
     JsonNode Post(string who, string path, int status = 200) => Call(who, path, status, method: "POST");
 
     void Login(string browser, string user)

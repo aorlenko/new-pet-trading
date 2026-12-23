@@ -59,7 +59,7 @@ public partial class Api
     public void InvalidPurchasesPreserveState()
     {
         Setup();
-        Call("-", Purchase, 401, Order(("Labrador", 1)));
+        ExpectEmpty401(Purchase, Order(("Labrador", 1)));
         foreach (var body in new object[] { "null", "{}", "{\"lines\":", "{\"lines\":null}", Order(),
             "{\"lines\":[],\"lines\":[]}", "{\"lines\":[null]}", Order(("Labrador", 0)), Order(("Labrador", -1)),
             Order(("Labrador", 1.5)), Order(("Labrador", "2")), Order(("Labrador", 1), ("labrador", 1)),
@@ -109,7 +109,9 @@ public partial class Api
         Call("a", "pets/Pet/lifecycle", 404);
         ListPet("pet");
         Call("b", "pets/pet/lifecycle");
-        Call("-", "pets/pet/lifecycle", 401);
+        ExpectEmpty401("pets/pet/lifecycle");
+        clients["-"].DefaultRequestHeaders.Add("Cookie", "trading-pets-session=invalid");
+        ExpectEmpty401("pets/pet/lifecycle");
         Sql("UPDATE Listings SET IsActive=0");
         Call("b", "pets/pet/lifecycle", 404);
         Call("a", "pets/pet/lifecycle");
