@@ -38,8 +38,14 @@ public partial class Api
         Same(new { code = "insufficient_new_supply_and_available_cash", availableCash = 100, totalRetailPrice = 200, shortfalls },
             Call("a", Purchase, 409, order));
         var huge = Call("a", Purchase, 409, Order(("Labrador", long.MaxValue), ("Labrador", 1), ("Beagle", 4)));
-        Same(922337203685477581160m, huge["totalRetailPrice"]);
-        Same(9223372036854775808m, huge["shortfalls"]![0]!["requestedQuantity"]);
+        Same(new {
+            code = "insufficient_new_supply_and_available_cash", availableCash = 100,
+            totalRetailPrice = 922337203685477581160m,
+            shortfalls = new[] {
+                new { breed = "Labrador", requestedQuantity = 9223372036854775808m, newSupplyCount = 1 },
+                new { breed = "Beagle", requestedQuantity = 4m, newSupplyCount = 3 }
+            }
+        }, huge);
         Cash("a", 100, 150);
         Cash("b", 200, 0);
         Assert.Equal(2L, Sql("SELECT COUNT(*) FROM Pets"));

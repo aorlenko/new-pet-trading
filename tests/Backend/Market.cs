@@ -123,7 +123,9 @@ public partial class Api
         var first = Bid(listing, 40);
         var second = Bid(ListPet("other"), 15);
         FailNotice("bidRejected");
+        var readers = Subscribe();
         Post("a", Withdraw(listing), 500);
+        Barrier(readers);
         Assert.Equal(1L, Sql("SELECT IsActive FROM Listings WHERE ListingId=$p0", listing));
         Assert.Equal("Active", Sql("SELECT Status FROM Bids WHERE BidId=$p0", first));
         Cash("b", 45, 55);

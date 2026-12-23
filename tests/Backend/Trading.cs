@@ -114,6 +114,7 @@ public partial class Api
         Bid(second, 40);
         JsonNode Apply(int a, int b, int status) =>
             Call("c", "/test/batch", status, new[] { Entry(first, a), Entry(second, b) });
+        var readers = Subscribe();
         foreach (var (a,b,status) in new[] { (50,39,409), (50,40,409), (60,41,422) })
         {
             var result = Apply(a,b,status);
@@ -123,6 +124,7 @@ public partial class Api
             Cash("c", 100, 0);
             Assert.Empty(Own("c"));
         }
+        Barrier(readers);
         var ids = Apply(50,50,200);
         Same(Call("a", Active(first))["bidId"]!, ids[0]);
         Same(Call("a", Active(second))["bidId"]!, ids[1]);
@@ -192,6 +194,23 @@ public partial class Api
         foreach (var reader in readers) Selectors(reader, "marketView");
     }
 
+    string[] SnapshotRows(string query)
+    {
+        using var db = new Microsoft.Data.Sqlite.SqliteConnection(Database);
+        db.Open();
+        using var command = db.CreateCommand();
+        command.CommandText = query;
+        using var reader = command.ExecuteReader();
+        var rows = new List<string>();
+        while (reader.Read())
+        {
+            var values = new object[reader.FieldCount];
+            reader.GetValues(values);
+            rows.Add(JsonSerializer.Serialize(values));
+        }
+        return rows.ToArray();
+    }
+
     [Fact]
     public void RefusedBatchLeavesRowsLocksNoticesAndRefreshUnchanged()
     {
@@ -199,7 +218,10 @@ public partial class Api
         Bid(second, 40);
         Bid(third, 20, "c");
         var readers = Subscribe();
-        var original = Sql("SELECT COUNT(*) FROM BidNotices");
+        const string bids = "SELECT * FROM Bids ORDER BY rowid";
+        const string notices = "SELECT * FROM BidNotices ORDER BY rowid";
+        var originalBids = SnapshotRows(bids);
+        var originalNotices = SnapshotRows(notices);
         var entry = Entry(first, 40);
         foreach (var (list, user, status, code, index) in new[] {
             (new[] { entry, Entry("missing", 30) }, "c", 404, "listing_not_found", 1),
@@ -211,8 +233,8 @@ public partial class Api
             (new[] { entry, Entry(second, 45) }, "a", 403, "own_pet", 0) })
         {
             Refused(Call(user, Batch, status, new { bids = list }), code, index < 0 ? null : index);
-            Assert.Equal(2L, Sql("SELECT COUNT(*) FROM Bids"));
-            Assert.Equal(original, Sql("SELECT COUNT(*) FROM BidNotices"));
+            Assert.Equal(originalBids, SnapshotRows(bids));
+            Assert.Equal(originalNotices, SnapshotRows(notices));
             Cash("b", 60, 40);
             Cash("c", 80, 20);
         }
