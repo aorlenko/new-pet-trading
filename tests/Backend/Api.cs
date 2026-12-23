@@ -95,7 +95,8 @@ public partial class Api : IDisposable
 
     void Login(string browser, string user)
     {
-        var result = Call(browser, Session, 200, new { username = "trader-" + user, password = "pet-" + user },
+        var result = Call(browser, Session, 200, new { username = "trader-" + user, password = "pet-" + user,
+            traderId = user == "a" ? "trader-b" : "trader-a" },
             inspect: response =>
             {
                 var cookie = response.Headers.GetValues("Set-Cookie").First().ToLowerInvariant();
@@ -105,9 +106,10 @@ public partial class Api : IDisposable
         Same(new { traderId = "trader-" + user, displayName = "Trader " + user.ToUpperInvariant() }, result);
     }
 
-    StreamReader Listen(string who)
+    StreamReader Listen(string who) => Listen(who, "refresh");
+    StreamReader Listen(string who, string path)
     {
-        var response = clients[who].GetAsync("refresh", HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
+        var response = clients[who].GetAsync(path, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
         streams.Add(response);
         response.EnsureSuccessStatusCode();
         Assert.Equal("text/event-stream", response.Content.Headers.ContentType!.MediaType);
@@ -165,7 +167,19 @@ public partial class Api : IDisposable
     }
 
     string ListPet(string petId, string who = "a", decimal askingPrice = 50) =>
-        Call(who, "listings", 201, new { petId, askingPrice })["listingId"]!.ToString();
+        CreateListing(petId, who, askingPrice)["listingId"]!.GetValue<string>();
+
+    JsonNode CreateListing(string petId, string who, decimal askingPrice)
+    {
+        var listing = Call(who, "listings", 201, new { petId, askingPrice });
+        var listingId = listing["listingId"]!.GetValue<string>();
+        Assert.False(string.IsNullOrWhiteSpace(listingId));
+        var listedAt = listing["listedAt"]!.GetValue<string>();
+        Assert.Matches(@"T.*(Z|[+-]\d{2}:\d{2})$", listedAt);
+        _ = listing["listedAt"]!.GetValue<DateTimeOffset>();
+        Same(new { listingId, petId, sellerId = "trader-" + who, askingPrice, listedAt }, listing);
+        return listing;
+    }
     string Bid(string id, decimal amount, string who = "b") =>
         Call(who, $"listings/{id}/bids", 201, new { amount })["bidId"]!.ToString();
     static async Task<int[]> Race(Func<JsonNode> first, Func<JsonNode> second)

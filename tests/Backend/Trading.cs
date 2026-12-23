@@ -32,6 +32,7 @@ public partial class Api
         Call("a", Active(id), 204);
         Call("b", Active(id), 404);
         Call("-", "me/bids", 401);
+        Assert.Empty(Own("c"));
         Call("a", Offers(id), 403, new { amount = 55 });
         foreach (var raw in new[] { "{}", """{"amount":"55"}""", """{"amount":-1}""", """{"amount":1,"buyerId":"trader-a"}""" })
             Same("invalid_request", Call("b", Offers(id), 400, raw)["code"]);
@@ -39,6 +40,7 @@ public partial class Api
         Cash("b", 45, 55);
         Frames(readers, SellerChange, BuyerChange, "leaderboard");
         Same("equal_to_active_bid", Call("c", Offers(id), 409, new { amount = 55 })["code"]);
+        Assert.Empty(Own("c"));
         Assert.Empty(Notices("c"));
         var lower = Call("c", Offers(id), 201, new { amount = 52 });
         Same("rejected", lower["status"]);
@@ -46,11 +48,18 @@ public partial class Api
         Selectors(readers[2], "notifications ownBids");
         Cash("c", 100, 0);
         Same(bid, Call("a", Active(id))["bidId"]);
-        var higher = Bid(id, 60, "c");
+        var replacement = Call("c", Offers(id), 201, new { amount = 60 });
+        var higher = replacement["bidId"]!.GetValue<string>();
         Frames(readers, SellerChange, BuyerChange, BuyerChange);
         Cash("b", 100, 0);
         Cash("c", 40, 60);
-        Same("outbid", Assert.Single(Own("b"))!["status"]);
+        Assert.Empty(Own("a"));
+        Same(new { bidId = bid, listingId = id, petId = "first", amount = 55, status = "outbid" },
+            Assert.Single(Own("b")));
+        var own = Own("c");
+        Assert.Equal(2, own.Count);
+        Assert.Contains(own, row => JsonNode.DeepEquals(row, lower));
+        Assert.Contains(own, row => JsonNode.DeepEquals(row, replacement));
         var active = Call("a", Active(id));
         Same(higher, active["bidId"]);
         Same("Trader C", active["buyerTraderName"]);
@@ -72,6 +81,7 @@ public partial class Api
         var error = Call("c", Offers(second), 422, new { amount = 66 });
         Same("insufficient_available_cash", error["code"]);
         Same("insufficient available cash", error["bid"]!["reason"]);
+        Assert.Contains(Own("c"), row => JsonNode.DeepEquals(row, error["bid"]));
         Same("bidRejected", Notices("c").Last()!["kind"]);
         Selectors(reader, "notifications ownBids");
         Cash("c", 65, 35);

@@ -19,10 +19,17 @@ public partial class Api
             ("expired", 0, 400, "invalid_listing_request"), ("expired", -1, 400, "invalid_listing_request"),
             ("other", 55, 403, "pet_not_owned"), ("unknown", 55, 404, "pet_not_found") })
             Same(code, Call("a", "listings", status, new { petId, askingPrice })["code"]);
-        var first = ListPet("expired", askingPrice: 55.25m);
+        var original = CreateListing("expired", "a", 55.25m);
+        var first = original["listingId"]!.GetValue<string>();
+        void CheckActive(JsonNode listing)
+        {
+            var active = listing.DeepClone();
+            active["isActive"] = true;
+            Same(new { activeListings = new[] { active }, pet = before }, Call("a", state));
+        }
         Selectors(seller, "marketView petAnalysis traderPanel");
         Selectors(viewer, "marketView petAnalysis");
-        Same(before!, Call("a", state)["pet"]);
+        CheckActive(original);
         Same("listing_already_active", Call("a", "listings", 409, new { petId = "expired", askingPrice = 1 })["code"]);
         Post("a", "/test/listing-refresh-barrier", 204);
         Selectors(seller, "leaderboard");
@@ -34,10 +41,11 @@ public partial class Api
         Same(true, Post("a", path + "/true"));
         Assert.Empty(Call("a", state)["activeListings"]!.AsArray());
         Same(false, Call("a", path)["isActive"]);
-        var second = ListPet("expired");
-        Assert.NotEqual(first, second);
+        var second = CreateListing("expired", "a", 65);
+        Assert.NotEqual(first, second["listingId"]!.GetValue<string>());
+        Assert.True(second["listedAt"]!.GetValue<DateTimeOffset>() >= original["listedAt"]!.GetValue<DateTimeOffset>());
         Same(false, Post("a", path + "/true"));
-        Same(second, Call("a", state)["activeListings"]![0]!["listingId"]);
+        CheckActive(second);
         Same("expired", Call("a", "/test/listings/trader-a")[0]);
     }
 
@@ -168,7 +176,7 @@ public partial class Api
         Start();
         const string market = "market/listings";
         JsonNode Analyze(string id, int status = 200) => Call("c", $"listings/{id}/analysis", status);
-        Assert.Empty(Call("c", market)["listings"]!.AsArray());
+        Same(new { listings = Array.Empty<object>() }, Call("c", market));
         var pet = (string)Call("a", Purchase, 200, Order(("Poodle", 1)))["pets"]![0]!["petId"]!;
         Sql("UPDATE Pets SET CreatedAt=$p0", DateTimeOffset.UtcNow.AddDays(-730.5));
         Pet("other", desirability: 9);
@@ -181,17 +189,17 @@ public partial class Api
         var second = ListPet("old", "b", 55);
         Post("b", Accept(Bid(second, 45.25m, "a")));
         Analyze(second, 404);
-        var bulldog = ListPet("old");
-        var poodle = ListPet(pet, "a", 75.5m);
+        var dogListing = CreateListing("old", "a", 50);
+        var bulldog = dogListing["listingId"]!.GetValue<string>();
+        var poodleListing = CreateListing(pet, "a", 75.5m);
+        var poodle = poodleListing["listingId"]!.GetValue<string>();
         Bid(poodle, 70);
-        var rows = Call("c", market)["listings"]!.AsArray();
-        Assert.Equal(2, rows.Count);
-        Same(poodle, rows[0]!["listing"]!["listingId"]);
-        Same(bulldog, rows[1]!["listing"]!["listingId"]);
-        Assert.Null(rows[0]!["mostRecentTradePrice"]);
-        Same(2, rows[0]!["newSupplyCount"]);
-        Same(0, rows[1]!["newSupplyCount"]);
-        Same(45.25m, rows[1]!["mostRecentTradePrice"]);
+        var dogRow = new { listing = dogListing, breedId = "bulldog", breedName = "Bulldog",
+            mostRecentTradePrice = 45.25m, newSupplyCount = 0 };
+        void CheckOrder(JsonNode listing) => Same(new { listings = new object[] {
+            new { listing, breedId = "poodle", breedName = "Poodle", mostRecentTradePrice = (decimal?)null, newSupplyCount = 2 },
+            dogRow } }, Call("c", market));
+        CheckOrder(poodleListing);
         foreach (var (listing, breedName, maintenanceCost, age, petId, lifespanYears, health, desirability, intrinsicValue, expired) in new[] {
             (poodle, "Poodle", 6, 2, pet, 14, 100, 9, 84.86m, false),
             (bulldog, "Bulldog", 7, 11, "old", 10, 70, 6, 0m, true) })
@@ -207,8 +215,10 @@ public partial class Api
         Same("listingNotFound", Analyze("unknown", 404)["code"]);
         Analyze(poodle.ToUpperInvariant(), 404);
         Post("a", Withdraw(poodle));
-        Same(bulldog, Assert.Single(Call("c", market)["listings"]!.AsArray())!["listing"]!["listingId"]);
-        var relisted = ListPet(pet, "a", 80);
+        Same(new { listings = new[] { dogRow } }, Call("c", market));
+        var newListing = CreateListing(pet, "a", 80);
+        CheckOrder(newListing);
+        var relisted = newListing["listingId"]!.GetValue<string>();
         Assert.NotEqual(poodle, relisted);
         Analyze(poodle, 404);
         Analyze(relisted);
@@ -241,6 +251,16 @@ public partial class Api
         var rows = panel["inventory"]!.AsArray().ToDictionary(x => (string)x!["lifecycle"]!["petId"]!);
         var intrinsic = (decimal)rows["live"]!["lifecycle"]!["intrinsicValue"]!;
         Assert.True(intrinsic > 0);
+        foreach (var petId in new[] { "live", "retail" })
+        {
+            var lifecycle = rows[petId]!["lifecycle"]!;
+            var ageYears = lifecycle["ageYears"]!.GetValue<decimal>();
+            var expired = petId == "retail";
+            var years = expired ? 30 : 0;
+            Assert.InRange(ageYears, years, years + 0.0001m);
+            Same(new { petId, breedId = "poodle", ageYears, lifespanYears = 14, health = 100,
+                desirability = 8, intrinsicValue = expired ? 0 : intrinsic, expired }, lifecycle);
+        }
         Same(new { listingId, askingPrice = 60 }, rows["retail"]!["activeListing"]);
         Assert.False(rows["live"]!.AsObject().ContainsKey("activeListing"));
         CheckPanel(panel, 75, 0, ("retail", 12), ("live", intrinsic), ("traded", 25));

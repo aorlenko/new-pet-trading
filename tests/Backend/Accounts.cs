@@ -6,8 +6,10 @@ public partial class Api
         Start();
         foreach (var user in new[] { "a", "b", "c" })
         {
-            var current = Call(user, Session, inspect: r => Assert.True(r.Headers.CacheControl!.NoStore));
-            Assert.Equal("trader-" + user, (string?)current["traderId"]);
+            var other = user == "a" ? "trader-b" : "trader-a";
+            clients[user].DefaultRequestHeaders.Add("X-Trader-Id", other);
+            var current = Call(user, Session + "?traderId=" + other, inspect: r => Assert.True(r.Headers.CacheControl!.NoStore));
+            Same(new { traderId = "trader-" + user, displayName = "Trader " + user.ToUpperInvariant() }, current);
             Call(user, Session, 204, method: "DELETE");
             Call(user, Session, 401);
             Login(user, user);
@@ -25,7 +27,7 @@ public partial class Api
             Call("-", Session, 401, body, inspect: r => Assert.False(r.Headers.Contains("Set-Cookie")));
         clients["-"].DefaultRequestHeaders.Add("X-Trader-Id", "trader-a");
         clients["-"].DefaultRequestHeaders.Add("Cookie", "trading-pets-session=invalid");
-        Call("-", Session, 401, inspect: r => Assert.Null(r.Headers.Location));
+        Call("-", Session + "?traderId=trader-a", 401, inspect: r => Assert.Null(r.Headers.Location));
         foreach (var route in new[] { Feed, "leaderboard", "refresh", Panel, "market/listings", "me/bids" })
             Call("-", route, 401);
     }
@@ -45,14 +47,18 @@ public partial class Api
     {
         Start();
         Call("-", "refresh", 401);
+        clients["-"].DefaultRequestHeaders.Add("X-Trader-Id", "trader-a");
+        Call("-", "refresh?traderId=trader-a", 401);
     }
 
     [Fact]
     public void RefreshDeduplicatesAndScopesSelectors()
     {
         Start();
-        var first = Listen("a");
-        var second = Listen("b");
+        clients["a"].DefaultRequestHeaders.Add("X-Trader-Id", "trader-b");
+        clients["b"].DefaultRequestHeaders.Add("X-Trader-Id", "trader-a");
+        var first = Listen("a", "refresh?traderId=trader-b");
+        var second = Listen("b", "refresh?traderId=trader-a");
         Post("a", "test/refresh", 204);
         Assert.Equal(new[] { "traderPanel", "leaderboard", "petLifecycle" }, Frame(first));
         Assert.Equal(new[] { "leaderboard" }, Frame(second));
