@@ -1,0 +1,26 @@
+# Regression checks
+
+Install the .NET 10 SDK. From the repository root run
+
+    dotnet build backend
+    dotnet test tests/Backend
+    dotnet run --project contracts/tools
+    dotnet test tests/Contracts
+
+Each backend case launches a local Kestrel process on a dynamic port with a
+temporary SQLite database and independent session cookies. The Api project
+compiles the backend sources with test-only endpoints. The production project
+does not include these fixtures. Keep the EF Core SQLite version aligned with
+backend/TradingPets.Api.csproj. The default valuation check waits for a real
+one-minute tick. Use `dotnet test tests/Backend --filter FullyQualifiedName~Purchase`
+to run just the purchase cases.
+
+Contract cases compose temporary capability fragments using the built contract
+tool. They check both the generated YAML and diagnostics on invalid input.
+
+For browser checks follow [the Playwright instructions](../frontend/e2e/README.md).
+Direct frontend tests remain JavaScript. From frontend with Node 22.12 or later run
+
+    npm ci
+    npm run build
+    node --experimental-strip-types --test "**/*.test.mjs"

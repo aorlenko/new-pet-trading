@@ -9,12 +9,10 @@ namespace TradingPets.Testing;
 
 internal sealed class BidPlacementScenario : IBackendFeature
 {
-    public void RegisterServices(IServiceCollection services, IConfiguration configuration) =>
-        services.AddSingleton<IRefreshPublisher, RecordedRefresh>();
+    public void RegisterServices(IServiceCollection services, IConfiguration configuration) { }
 
     public void MapEndpoints(IEndpointRouteBuilder endpoints)
     {
-        endpoints.MapGet("/test/refresh", (IRefreshPublisher publisher) => ((RecordedRefresh)publisher).Read());
         endpoints.MapPost("/test/batch", ApplyBatchAsync);
         endpoints.MapPost("/test/release/{listingId}/{outcome}", ReleaseAsync);
     }
@@ -56,23 +54,4 @@ internal sealed class BidPlacementScenario : IBackendFeature
         return bid is null ? Results.NotFound() : Results.Ok(bid);
     }
 
-    private sealed class RecordedRefresh : IRefreshPublisher
-    {
-        private readonly System.Collections.Concurrent.ConcurrentQueue<RefreshSignal[]> calls = new();
-
-        public void PublishCommitted(params RefreshSignal[] signals) => calls.Enqueue(signals);
-
-        public object Read()
-        {
-            var result = new List<Dictionary<string, string[]>>();
-            while (calls.TryDequeue(out var signals))
-            {
-                result.Add(ExerciseTraders.All.ToDictionary(trader => trader.TraderId, trader =>
-                    signals.Where(signal => signal.IsVisibleTo(trader.TraderId))
-                        .Select(signal => signal.Resource.ToString()).Distinct().Order().ToArray()));
-            }
-
-            return result;
-        }
-    }
 }

@@ -36,7 +36,7 @@ Keep calls pointed at the real API and implement loading, error and unavailable 
 
 ## Manual composition checks
 
-Run `node --test contracts/tools/reference-validation.test.cjs` from the repository root to check reference validation and literal payload preservation.
+Run `dotnet test tests/Contracts` from the repository root to check reference validation and literal payload preservation.
 
 Start with the unmodified template and run the composer. Create a temporary `capabilities/CAP-99.yaml` with the following content:
 
