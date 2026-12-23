@@ -86,7 +86,7 @@ public partial class Api : IDisposable
         Assert.True(status == 0 || (int)response.StatusCode == status,
             $"{path} expected {status}, received {response.StatusCode} {content}");
         inspect?.Invoke(response);
-        if (status == 0 && inspect == null) return (int)response.StatusCode;
+        if (status == 0) return (int)response.StatusCode;
         return response.Content.Headers.ContentType?.MediaType == "application/json" && content.Length > 0
             ? JsonNode.Parse(content)! : new JsonObject();
     }
@@ -197,8 +197,9 @@ public partial class Api : IDisposable
 
     JsonNode RaceRequest(string path, object? body = null)
     {
-        int status = 0;
-        var response = Call("a", path, 0, body, "POST", r => status = (int)r.StatusCode);
+        JsonNode? response = null;
+        var status = Call("a", path, 0, body, "POST",
+            r => response = JsonNode.Parse(r.Content.ReadAsStream()));
         return new JsonObject { ["status"] = status, ["body"] = response };
     }
 
