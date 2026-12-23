@@ -312,9 +312,9 @@ public partial class Api
     public void LeaderboardRequiresValidSession()
     {
         Start();
-        Call("-", "leaderboard", 401);
+        ExpectEmpty401("leaderboard");
         clients["-"].DefaultRequestHeaders.Add("Cookie", "trading-pets-session=invalid");
-        Call("-", "leaderboard", 401);
+        ExpectEmpty401("leaderboard");
     }
 
     [Fact]

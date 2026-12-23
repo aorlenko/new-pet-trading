@@ -4,6 +4,12 @@ public partial class Api
     static object Order(params (string breed, object quantity)[] lines) =>
         new { lines = lines.Select(x => new { x.breed, x.quantity }) };
 
+    string[] PurchaseState() => [
+        .. SnapshotRows("SELECT * FROM TraderCashPositions ORDER BY TraderId"),
+        .. SnapshotRows("SELECT * FROM BreedSupply ORDER BY BreedId"),
+        .. SnapshotRows("SELECT * FROM Pets ORDER BY Id")
+    ];
+
     [Fact]
     public void PurchaseRejectionsAndRefreshVisibility()
     {
@@ -14,29 +20,38 @@ public partial class Api
         var b = Listen("b");
         var shared = new[] { "newSupply", "marketView", "leaderboard" };
         var order = Order(("Labrador", 1), ("Labrador", 1));
+        var started = DateTimeOffset.UtcNow;
         var result = Call("a", Purchase, 200, order);
         Same(200, result["totalRetailPrice"]);
         Same(100, result["availableCash"]);
         Same(new[] { new { breedId = "labrador", breed = "Labrador", newSupplyCount = 1 } }, result["supplies"]);
         var pets = result["pets"]!.AsArray();
         Assert.Equal(2, pets.Select(p => p!["petId"]!.ToString()).Distinct().Count());
+        Assert.Equal(2, pets.Count);
+        Assert.Equal(2L, Sql("SELECT COUNT(*) FROM Pets"));
         foreach (var pet in pets)
         {
             var petId = (string)pet!["petId"]!;
             Assert.NotEmpty(petId);
             Same(new { petId, breed = "Labrador", ageYears = 0, healthPercent = 100, desirability = 8,
                 intrinsicValue = 80, mostRecentSecondaryMarketTradePrice = (decimal?)null }, pet);
-            Assert.Equal("trader-a", Sql("SELECT OwnerId FROM Pets WHERE Id=$p0 AND BreedId='labrador'", petId));
+            Assert.Equal("trader-a", Sql("SELECT OwnerId FROM Pets WHERE Id=$p0 AND BreedId='labrador' AND CAST(Health AS NUMERIC)=100 AND CAST(Desirability AS NUMERIC)=8", petId));
+            var created = Assert.IsType<string>(Sql("SELECT CreatedAt FROM Pets WHERE Id=$p0", petId));
+            Assert.InRange(DateTimeOffset.Parse(created), started, DateTimeOffset.UtcNow);
         }
         Assert.Equal(shared, Frame(a));
         Assert.Equal("traderPanel", Assert.Single(Frame(a)));
         Assert.Equal(shared, Frame(b));
+        var before = PurchaseState();
         Same(new { code = "insufficient_available_cash", availableCash = 100, totalRetailPrice = 180 },
             Call("a", Purchase, 409, Order(("Beagle", 2))));
+        Assert.Equal(before, PurchaseState());
         var shortfalls = new[] { new { breed = "Labrador", requestedQuantity = 2, newSupplyCount = 1 } };
         Same(new { code = "insufficient_new_supply", shortfalls }, Call("b", Purchase, 409, order));
+        Assert.Equal(before, PurchaseState());
         Same(new { code = "insufficient_new_supply_and_available_cash", availableCash = 100, totalRetailPrice = 200, shortfalls },
             Call("a", Purchase, 409, order));
+        Assert.Equal(before, PurchaseState());
         var huge = Call("a", Purchase, 409, Order(("Labrador", long.MaxValue), ("Labrador", 1), ("Beagle", 4)));
         Same(new {
             code = "insufficient_new_supply_and_available_cash", availableCash = 100,
@@ -46,6 +61,7 @@ public partial class Api
                 new { breed = "Beagle", requestedQuantity = 4m, newSupplyCount = 3 }
             }
         }, huge);
+        Assert.Equal(before, PurchaseState());
         Cash("a", 100, 150);
         Cash("b", 200, 0);
         Assert.Equal(2L, Sql("SELECT COUNT(*) FROM Pets"));
@@ -53,6 +69,8 @@ public partial class Api
         var mixed = Call("b", Purchase, 200, Order(("Labrador", 1), ("Goldfish", 1)));
         Same(105, mixed["totalRetailPrice"]);
         Same(95, mixed["availableCash"]);
+        Assert.Equal(2, mixed["pets"]!.AsArray().Count);
+        Same(80, mixed["pets"]![0]!["intrinsicValue"]);
         Same(2.5m, mixed["pets"]![1]!["intrinsicValue"]);
         Assert.Equal(shared, Frame(b));
         Assert.Equal("traderPanel", Assert.Single(Frame(b)));
@@ -65,12 +83,17 @@ public partial class Api
     public void InvalidPurchasesPreserveState()
     {
         Setup();
+        var before = PurchaseState();
         ExpectEmpty401(Purchase, Order(("Labrador", 1)));
+        Assert.Equal(before, PurchaseState());
         foreach (var body in new object[] { "null", "{}", "{\"lines\":", "{\"lines\":null}", Order(),
             "{\"lines\":[],\"lines\":[]}", "{\"lines\":[null]}", Order(("Labrador", 0)), Order(("Labrador", -1)),
             Order(("Labrador", 1.5)), Order(("Labrador", "2")), Order(("Labrador", 1), ("labrador", 1)),
             new { lines = new[] { new { breed = "Labrador", quantity = 1, price = 0 } } } })
+        {
             Same(new { code = "invalid_request" }, Call("a", Purchase, 400, body));
+            Assert.Equal(before, PurchaseState());
+        }
         ReferenceData(3);
         Cash("a", 100, 0);
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM Pets"));

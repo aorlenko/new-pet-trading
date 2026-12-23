@@ -101,6 +101,7 @@ public partial class Api
         var codes = await Race(() => Call("b", Offers(id), 0, new { amount = 55 }),
             () => Call("c", Offers(id), 0, new { amount = 60 }));
         Assert.All(codes, status => Assert.Equal(201, status));
+        Assert.True((string?)Assert.Single(Own("b"))!["status"] is "outbid" or "rejected");
         Same(60, Call("a", Active(id))["amount"]);
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM Bids WHERE Status='Active'"));
         Cash("b", 100, 0);
@@ -267,10 +268,25 @@ public partial class Api
         return ListPet("bengal-one");
     }
 
-    void Decision(string listing, string bid, string status)
+    static object DecisionRow(string listingId, string bidId, decimal amount, string status) =>
+        new { bidId, listingId, petId = "bengal-one", amount, status };
+
+    JsonNode AddedNotice(string user, JsonArray before, string message)
+    {
+        var after = Notices(user);
+        Assert.Equal(before.Count + 1, after.Count);
+        for (int i = 0; i < before.Count; i++) Same(before[i]!, after[i]);
+        var notice = after.Last()!;
+        Same(new { petId = "bengal-one", breed = "Bengal" }, notice["pet"]);
+        Same(message, notice["message"]);
+        return notice;
+    }
+
+    void Decision(string listing, string bid, decimal amount, string status)
     {
         Assert.Equal(status, Sql("SELECT Status FROM Bids WHERE BidId=$p0", bid));
-        Assert.Contains(Own("c"), row => (string?)row!["bidId"] == bid && (string?)row["status"] == status.ToLowerInvariant());
+        Same(DecisionRow(listing, bid, amount, status.ToLowerInvariant()),
+            Assert.Single(Own("c"), row => (string?)row!["bidId"] == bid));
         Assert.Equal("trader-a", Sql("SELECT OwnerId FROM Pets WHERE Id='bengal-one'"));
         Assert.Equal(1L, Sql("SELECT IsActive FROM Listings WHERE ListingId=$p0", listing));
         Call("a", Active(listing), 204);
@@ -289,15 +305,16 @@ public partial class Api
         Cash("c", 80.75m, 19.25m);
         CheckPanel(Call("a", Panel), 100, 0, ("bengal-one", 12), ("bengal-two", 7.25m));
         var buyer = Notices("c");
+        var seller = Notices("a");
         var readers = Subscribe();
-        Same("withdrawn", Post("c", $"bids/{bid}/withdraw")["status"]);
+        Same(DecisionRow(listing, bid, 12, "withdrawn"), Post("c", $"bids/{bid}/withdraw"));
         Frames(readers, SharedDecision + " sellerActiveBid traderPanel notifications", SharedDecision,
             SharedDecision + " ownBids traderPanel");
         Same("bid_inactive", Post("c", $"bids/{bid}/withdraw", 409)["code"]);
         Cash("c", 92.75m, 7.25m);
-        Decision(listing, bid, "Withdrawn");
+        Decision(listing, bid, 12, "Withdrawn");
         CheckPanel(Call("a", Panel), 100, 0, ("bengal-one", 0), ("bengal-two", 7.25m));
-        var notice = Notices("a").Last()!;
+        var notice = AddedNotice("a", seller, "Trader C withdrew their $12 bid on your Bengal.");
         Same("bidWithdrawn", notice["kind"]);
         Same("Trader C", notice["counterparty"]);
         Same(12, notice["price"]);
@@ -313,6 +330,7 @@ public partial class Api
         var bid = Bid(listing, 24.5m, "c");
         var seller = Notices("a");
         var other = Notices("b");
+        var buyer = Notices("c");
         var readers = Subscribe();
         foreach (var (action, wrong, valid) in new[] { ("withdraw","a","b"), ("reject","c","a") })
         {
@@ -327,8 +345,8 @@ public partial class Api
             SharedDecision + " ownBids traderPanel notifications");
         Same("bid_inactive", Post("a", $"bids/{bid}/reject", 409)["code"]);
         Cash("c", 100, 0);
-        Decision(listing, bid, "Rejected");
-        var notice = Notices("c").Last()!;
+        Decision(listing, bid, 24.5m, "Rejected");
+        var notice = AddedNotice("c", buyer, "Trader A rejected your $24.5 bid on the Bengal.");
         Same("bidRejected", notice["kind"]);
         Same("Trader A", notice["counterparty"]);
         Same(24.5m, notice["price"]);
@@ -345,7 +363,7 @@ public partial class Api
         Assert.True(codes is [200,409] or [409,204]);
         Cash("c", 100, 0);
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM BidNotices WHERE Kind IN ('bidWithdrawn','bidRejected')"));
-        Decision(listing, bid, codes[0] == 200 ? "Withdrawn" : "Rejected");
+        Decision(listing, bid, 12, codes[0] == 200 ? "Withdrawn" : "Rejected");
     }
 
     [Fact]

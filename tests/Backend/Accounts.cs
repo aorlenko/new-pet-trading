@@ -28,7 +28,9 @@ public partial class Api
         clients["-"].DefaultRequestHeaders.Add("X-Trader-Id", "trader-a");
         clients["-"].DefaultRequestHeaders.Add("Cookie", "trading-pets-session=invalid");
         ExpectEmpty401(Session + "?traderId=trader-a", inspect: r => Assert.Null(r.Headers.Location));
-        foreach (var route in new[] { Feed, "leaderboard", "refresh", Panel, "market/listings", "me/bids" })
+        ExpectEmpty401(Feed);
+        ExpectEmpty401("leaderboard");
+        foreach (var route in new[] { "refresh", Panel, "market/listings", "me/bids" })
             Call("-", route, 401);
     }
 
@@ -64,8 +66,12 @@ public partial class Api
         Assert.Equal(new[] { "leaderboard" }, Frame(second));
     }
 
-    JsonArray Notices(string who, string query = "") =>
-        Call(who, Feed + query, inspect: r => Assert.True(r.Headers.CacheControl!.NoStore))["notifications"]!.AsArray();
+    JsonArray Notices(string who, string query = "")
+    {
+        var feed = Call(who, Feed + query, inspect: r => Assert.True(r.Headers.CacheControl!.NoStore));
+        Assert.Equal("notifications", Assert.Single(feed.AsObject()).Key);
+        return feed["notifications"]!.AsArray();
+    }
 
     [Fact]
     public void PrivateFeedCommitRollbackAndRefresh()
