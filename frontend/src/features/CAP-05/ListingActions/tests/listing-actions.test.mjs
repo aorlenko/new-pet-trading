@@ -9,6 +9,14 @@ const server = await createServer({
   root: fileURLToPath(new URL("../../../../../", import.meta.url)),
   server: { middlewareMode: true, ws: false },
   appType: "custom",
+  // The missing-binding scenario must stay independent of installed integrations.
+  plugins: [{
+    name: "empty-optional-bindings",
+    enforce: "pre",
+    load(id) {
+      if (id.includes("/features/CAP-05/integration/")) return "export default {}";
+    },
+  }],
 });
 after(() => server.close());
 
