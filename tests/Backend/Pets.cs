@@ -35,7 +35,8 @@ public partial class Api
             Assert.NotEmpty(petId);
             Same(new { petId, breed = "Labrador", ageYears = 0, healthPercent = 100, desirability = 8,
                 intrinsicValue = 80, mostRecentSecondaryMarketTradePrice = (decimal?)null }, pet);
-            Assert.Equal("trader-a", Sql("SELECT OwnerId FROM Pets WHERE Id=$p0 AND BreedId='labrador' AND CAST(Health AS NUMERIC)=100 AND CAST(Desirability AS NUMERIC)=8", petId));
+            Assert.Equal("trader-a", Sql("SELECT OwnerId FROM Pets WHERE Id=$p0 AND BreedId='labrador'", petId));
+            Assert.Equal((100m, 8m), StoredMetrics(petId));
             var created = Assert.IsType<string>(Sql("SELECT CreatedAt FROM Pets WHERE Id=$p0", petId));
             Assert.InRange(DateTimeOffset.Parse(created), started, DateTimeOffset.UtcNow);
         }
@@ -78,10 +79,7 @@ public partial class Api
         Assert.Equal(0L, Sql("SELECT Remaining FROM BreedSupply WHERE BreedId='labrador'"));
         Assert.Equal(2L, Sql("SELECT Remaining FROM BreedSupply WHERE BreedId='goldfish'"));
         Assert.Equal(3L, Sql("SELECT Remaining FROM BreedSupply WHERE BreedId='beagle'"));
-        // A completed read is a late event or a closed stream.
-        var reads = new[] { a.ReadLineAsync(), b.ReadLineAsync() };
-        await Task.Delay(TimeSpan.FromSeconds(5));
-        Assert.All(reads, read => Assert.False(read.IsCompleted));
+        await Silent(5, a, b);
     }
 
     [Fact]
@@ -126,14 +124,18 @@ public partial class Api
         Assert.Equal(60L - count, Sql("SELECT SUM(Remaining) FROM BreedSupply"));
         Assert.Equal(6L - count, Sql("SELECT SUM(Remaining) FROM BreedSupply WHERE BreedId IN ('labrador','beagle')"));
         var total = committed["totalRetailPrice"]!.GetValue<decimal>();
-        Assert.Equal(StoredDecimal("SELECT SUM(CAST(RetailPrice AS NUMERIC)) FROM Pets JOIN Breeds ON BreedId=Breeds.Id"), total);
+        var prices = ReadRows("SELECT RetailPrice FROM Pets JOIN Breeds ON BreedId=Breeds.Id", row => ParseDecimal(row[0]));
+        Assert.Equal(prices.Sum(), total);
         var cash = new[] { "a", "b", "c" }.Sum(user =>
             StoredDecimal("SELECT AvailableCash FROM TraderCashPositions WHERE TraderId=$p0", "trader-" + user));
         Assert.Equal((stock ? 900 : 300) - total, cash);
     }
 
-    decimal StoredDecimal(string query, params object[] values) =>
-        Convert.ToDecimal(Sql(query, values), System.Globalization.CultureInfo.InvariantCulture);
+    // Require the original SQLite TEXT value, including when the expected amount is zero.
+    static decimal ParseDecimal(object? stored) =>
+        decimal.Parse(Assert.IsType<string>(stored), System.Globalization.CultureInfo.InvariantCulture);
+
+    decimal StoredDecimal(string query, params object[] values) => ParseDecimal(Sql(query, values));
 
     (decimal, decimal) StoredMetrics(string id) => (StoredDecimal("SELECT Health FROM Pets WHERE Id=$p0", id),
         StoredDecimal("SELECT Desirability FROM Pets WHERE Id=$p0", id));
@@ -165,12 +167,13 @@ public partial class Api
     public async Task LifecycleExpiresBetweenTicks()
     {
         Setup();
-        Pet("boundary", years: 14 - 3 / 31557600d, health: 80, desirability: 5);
+        var expiry = PetExpiringAt(DateTimeOffset.UtcNow.AddSeconds(4), "boundary", "poodle", 14);
         const string path = "pets/boundary/lifecycle";
         var current = Call("a", path);
         Same(false, current["expired"]);
         Assert.True((double)current["ageYears"]! < 14);
-        await Task.Delay(3200);
+        var wait = expiry.AddMilliseconds(50) - DateTimeOffset.UtcNow;
+        if (wait > TimeSpan.Zero) await Task.Delay(wait);
         var expired = Call("a", path);
         Same(true, expired["expired"]);
         Assert.True((double)expired["ageYears"]! >= 14);
@@ -196,18 +199,18 @@ public partial class Api
     [Fact]
     public void ConfiguredTickScopesPrivateMetricsAndBoundsUpdates()
     {
-        Start();
+        Start(Host.TestEndpoints);
         Pet("fresh", "a", 0, 80, 5, "labrador");
         Pet("upper", "a", 0, 100, 10, "labrador");
         Pet("lower", "a", 0, 0, 1, "labrador");
         // A closed listing must not make the owner's metrics public.
         Sql("INSERT INTO Listings (ListingId,PetId,SellerId,AskingPrice,ListedAt,IsActive) VALUES ('closed','fresh','trader-a','20',0,0)");
         Sql("UPDATE Breeds SET RetailPrice='1000000' WHERE Id='labrador'");
-        Start(3);
+        Start(Host.TestEndpoints, tick: 3);
         var owner = Listen("a");
         var other = Listen("b");
-        Selectors(owner, "traderPanel petLifecycle petAnalysis leaderboard", 5);
-        Selectors(other, "leaderboard", 5);
+        Selectors(owner, "traderPanel petLifecycle petAnalysis leaderboard");
+        Selectors(other, "leaderboard");
         CheckTick(1000000);
         foreach (var id in new[] { "upper", "lower" })
         {
@@ -218,37 +221,41 @@ public partial class Api
         }
     }
 
-    static void Selectors(StreamReader reader, string expected, int seconds = 10) =>
-        Assert.Equal(expected.Split(' ').Order(), Frame(reader, seconds).Order());
+    static void Selectors(StreamReader reader, string expected, DateTimeOffset? deadline = null) =>
+        Assert.Equal(expected.Split(' ').Order(), Frame(reader, deadline - DateTimeOffset.UtcNow).Order());
 
     [Fact]
     public void PrivateAndPublicExpiryPrecedeDefaultMinuteTick()
     {
-        Start();
+        Start(Host.TestEndpoints);
         Pet("fresh", "a", 0, 80, 5, "labrador");
-        Pet("private", "a", 12 - 9 / 31557600d, 80, 5, "labrador");
-        Pet("public", "a", 12 - 15 / 31557600d, 80, 5, "labrador");
+        var now = DateTimeOffset.UtcNow;
+        var privateExpiry = PetExpiringAt(now.AddSeconds(8), "private", "labrador", 12);
+        var publicExpiry = PetExpiringAt(now.AddSeconds(13), "public", "labrador", 12);
+        var publicDeadline = publicExpiry.AddSeconds(3);
         Sql("INSERT INTO Listings (ListingId,PetId,SellerId,AskingPrice,ListedAt,IsActive) SELECT Id,Id,OwnerId,'20',0,Id='public' FROM Pets WHERE Id!='fresh'");
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
-        Start();
+        Start(Host.TestEndpoints);
         var owner = Listen("a");
         var other = Listen("b");
         Same(false, Call("a", "/api/test/valuation/private")["expired"]);
-        Selectors(owner, "traderPanel petLifecycle petAnalysis");
+        Selectors(owner, "traderPanel petLifecycle petAnalysis", publicExpiry);
+        Assert.True(DateTimeOffset.UtcNow >= privateExpiry);
         Same(true, Call("a", "/api/test/valuation/private")["expired"]);
         Same(0, Call("a", "/api/test/valuation/private")["intrinsicValue"]);
-        Assert.True(elapsed.Elapsed.TotalSeconds < 15);
-        Selectors(owner, "traderPanel petLifecycle petAnalysis marketView");
-        Selectors(other, "petLifecycle petAnalysis marketView");
+        Assert.True(DateTimeOffset.UtcNow < publicExpiry);
+        Selectors(owner, "traderPanel petLifecycle petAnalysis marketView", publicDeadline);
+        Assert.True(DateTimeOffset.UtcNow >= publicExpiry);
+        Selectors(other, "petLifecycle petAnalysis marketView", publicDeadline);
         Same(true, Call("b", "/api/test/valuation/public")["expired"]);
         Same(0, Call("b", "/api/test/valuation/public")["intrinsicValue"]);
-        Assert.True(elapsed.Elapsed.TotalSeconds < 18);
+        Assert.True(DateTimeOffset.UtcNow < publicDeadline);
         Assert.Equal(1L, Sql("SELECT IsActive FROM Listings WHERE PetId='public'"));
         var fresh = Call("a", "/api/test/valuation/fresh");
         Same(80, fresh["health"]);
         Same(5, fresh["desirability"]);
         Assert.Equal((80m, 5m), StoredMetrics("fresh"));
-        Assert.Equal(new[] { "marketView", "petAnalysis", "petLifecycle", "traderPanel" }, Frame(owner, 65).Except(["leaderboard"]).Order());
+        Assert.Equal(new[] { "marketView", "petAnalysis", "petLifecycle", "traderPanel" }, Frame(owner, TimeSpan.FromSeconds(65)).Except(["leaderboard"]).Order());
         var seconds = elapsed.Elapsed.TotalSeconds;
         Assert.True(seconds >= 59 && seconds < 67, $"The default tick arrived after {seconds} seconds");
         CheckTick(100);

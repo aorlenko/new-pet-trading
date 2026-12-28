@@ -8,10 +8,15 @@ Install the .NET 10 SDK. From the repository root run
     dotnet test tests/Contracts
 
 Each backend case launches a local Kestrel process on a dynamic port with a
-temporary SQLite database and independent session cookies. The Api project
-compiles the backend sources with test-only endpoints. The production project
-does not include these fixtures. Keep the EF Core SQLite version aligned with
-backend/TradingPets.Api.csproj. The default valuation check waits for a real
+temporary SQLite database and independent session cookies. Cases run the shipped
+backend build by default. `Host.TestEndpoints` selects the tests/Api project,
+which compiles the backend sources with test-only endpoints. Only cases that
+inspect publish calls use `Host.RecordRefresh` to replace the publisher.
+The production project does not include these fixtures.
+
+The backend project loads `tests/Backend/backend.runsettings` so a run that
+matches no tests fails locally and in CI. Keep the EF Core SQLite version
+aligned with backend/TradingPets.Api.csproj. The default valuation check waits for a real
 one-minute tick. Use `dotnet test tests/Backend --filter FullyQualifiedName~Purchase`
 to run just the purchase cases.
 

@@ -3,7 +3,7 @@ public partial class Api
     [Fact]
     public void CreateRefreshCloseAndRelist()
     {
-        Setup("fresh");
+        Setup(Host.TestEndpoints, "fresh");
         Pet("expired", years: 30);
         Pet("other", "b");
         var seller = Listen("a");
@@ -57,14 +57,17 @@ public partial class Api
     [Fact]
     public async Task ConcurrentListingsLeaveOneActiveRow()
     {
-        Setup("race");
-        JsonNode Create(decimal askingPrice) => RaceRequest("listings", new { petId = "race", askingPrice });
-        var results = await RaceResponses(() => Create(1), () => Create(2));
+        Setup(Host.TestEndpoints, "race");
+        Login("b", "a"); // A second session for the same seller.
+        JsonNode Create(string session) => RaceRequest("listings", new { petId = "race", askingPrice = 1 }, session);
+        var results = await RaceResponses(() => Create("a"), () => Create("b"));
         var winner = Assert.Single(results, r => (int)r["status"]! == 201);
         var loser = Assert.Single(results, r => (int)r["status"]! == 409);
         Same("listing_already_active", loser["body"]!["code"]);
         var row = winner["body"]!.DeepClone();
-        Same(winner == results[0] ? 1 : 2, row["askingPrice"]);
+        Same("race", row["petId"]);
+        Same("trader-a", row["sellerId"]);
+        Same(1, row["askingPrice"]);
         row["isActive"] = true;
         Same(row, Assert.Single(Call("a", "/test/listing-state/race")["activeListings"]!.AsArray()));
         var error = Assert.Throws<Microsoft.Data.Sqlite.SqliteException>(() =>
@@ -78,7 +81,7 @@ public partial class Api
     [Fact]
     public void SellerWithdrawsAndRelistsPoodle()
     {
-        Setup();
+        Setup(Host.RecordRefresh);
         Pet("pet", years: 30, desirability: 9);
         var listingId = ListPet("pet");
         var bidId = Bid(listingId, 40);
@@ -123,7 +126,7 @@ public partial class Api
     [Fact]
     public void WithdrawalWithoutBidsOnlyClosesListing()
     {
-        Setup();
+        Setup(Host.RecordRefresh);
         Pet("pet", years: 30, desirability: 9);
         var listing = ListPet("pet");
         var readers = Subscribe();
@@ -141,7 +144,7 @@ public partial class Api
     [Fact]
     public void NoticeFailureRollsBackWithdrawalAndRetryReleasesOnlyOneBid()
     {
-        Setup();
+        Setup(Host.RecordRefresh);
         foreach (var pet in new[] { "pet", "other" }) Pet(pet, years: 30, desirability: 9);
         var listing = ListPet("pet");
         var first = Bid(listing, 40);
@@ -164,7 +167,7 @@ public partial class Api
     [Fact]
     public async Task ConcurrentWithdrawalsWithZeroBidHaveOneEffect()
     {
-        Setup();
+        Setup(Host.RecordRefresh);
         Pet("old", years: 30);
         var listing = ListPet("old");
         Bid(listing, 0);
@@ -184,7 +187,7 @@ public partial class Api
     [Fact]
     public void WithdrawalUsesLatestSettledPriceForLeaderboard()
     {
-        Setup("pet");
+        Setup(Host.RecordRefresh, "pet");
         Post("a", Accept(Bid(ListPet("pet"), 30, "c")));
         Post("c", Accept(Bid(ListPet("pet", "c"), 40, "a")));
         var listing = ListPet("pet");
@@ -197,7 +200,7 @@ public partial class Api
     [Fact]
     public void WithdrawalUsesLatestSettledBidWithoutAPriceRow()
     {
-        Setup();
+        Setup(Host.RecordRefresh);
         Pet("pet", years: 30);
         Sql("""
             INSERT INTO Listings (ListingId,PetId,SellerId,AskingPrice,ListedAt,IsActive)
@@ -226,7 +229,7 @@ public partial class Api
     [Fact]
     public void MarketOrderHistoryAnalysisAndClosure()
     {
-        Start();
+        Start(seedCash: true);
         const string market = "market/listings";
         JsonNode Analyze(string id, int status = 200)
         {
@@ -382,7 +385,7 @@ public partial class Api
     [Fact]
     public void LeaderboardSharesOnlyNamesAndTotalsAcrossTrades()
     {
-        Start();
+        Start(seedCash: true);
         Pet("sale", years: 30);
         void Totals(decimal seller)
         {

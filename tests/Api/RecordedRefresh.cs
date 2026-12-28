@@ -9,12 +9,18 @@ namespace TradingPets.Testing;
 // Features register in name order, so this replaces the publisher from TradingPets.Api.Refresh.
 internal sealed class RecordedRefresh : IBackendFeature
 {
-    public void RegisterServices(IServiceCollection services, IConfiguration configuration) =>
-        services.AddSingleton<IRefreshPublisher, Recorder>();
+    public void RegisterServices(IServiceCollection services, IConfiguration configuration)
+    {
+        if (configuration.GetValue<bool>("RecordRefresh"))
+            services.AddSingleton<IRefreshPublisher, Recorder>();
+    }
 
     // Return and clear the recorded calls, each as the selectors visible to Traders A, B and C.
-    public void MapEndpoints(IEndpointRouteBuilder endpoints) =>
-        endpoints.MapGet("/test/publishes", (IRefreshPublisher publisher) => ((Recorder)publisher).Drain());
+    public void MapEndpoints(IEndpointRouteBuilder endpoints)
+    {
+        if (endpoints.ServiceProvider.GetRequiredService<IRefreshPublisher>() is Recorder recorder)
+            endpoints.MapGet("/test/publishes", () => recorder.Drain());
+    }
 
     private sealed class Recorder(RefreshHub hub) : IRefreshPublisher
     {

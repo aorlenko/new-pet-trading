@@ -58,7 +58,7 @@ public partial class Api
     [Fact]
     public void RefreshDeduplicatesAndScopesSelectors()
     {
-        Start();
+        Start(Host.TestEndpoints);
         clients["a"].DefaultRequestHeaders.Add("X-Trader-Id", "trader-b");
         clients["b"].DefaultRequestHeaders.Add("X-Trader-Id", "trader-a");
         var first = Listen("a", "refresh?traderId=trader-b");
@@ -78,7 +78,7 @@ public partial class Api
     [Fact]
     public void PrivateFeedCommitRollbackAndRefresh()
     {
-        Start();
+        Start(Host.TestEndpoints);
         var users = new[] { "a", "b", "c" };
         var readers = users.Select(Listen).ToArray();
         foreach (var user in users) Assert.Empty(Notices(user));
@@ -141,20 +141,22 @@ public partial class Api
 
     void StoredReferenceData(int stock)
     {
-        static IEnumerable<string> Sorted(IEnumerable<string> rows) => rows.Order(StringComparer.Ordinal);
-        Assert.Equal(Sorted(ExpectedBreeds.Select(b => JsonSerializer.Serialize(new object[]
-                { b.Item1, b.Item2, b.Item3, b.Item4, b.Item5, b.Item6, b.Item7, 100, 0 }))),
-            Sorted(SnapshotRows("""
-                SELECT Id, Type, Name, LifespanYears, InitialDesirability, CAST(MaintenanceCost AS REAL),
-                CAST(RetailPrice AS REAL), CAST(InitialHealth AS REAL), CAST(InitialAgeYears AS REAL) FROM Breeds
-                """)));
-        Assert.Equal(Sorted(ExpectedBreeds.Select(b => JsonSerializer.Serialize(new object[]
-                { b.Item1, b.Item1 == "labrador" ? stock : 3 }))),
-            Sorted(SnapshotRows("SELECT BreedId, Remaining FROM BreedSupply")));
+        var breeds = ReadRows("""
+            SELECT Id, Type, Name, LifespanYears, InitialDesirability, MaintenanceCost, RetailPrice,
+                   InitialHealth, InitialAgeYears FROM Breeds ORDER BY Id
+            """, row => (row.GetString(0), row.GetString(1), row.GetString(2), row.GetInt32(3), row.GetInt32(4),
+                ParseDecimal(row[5]), ParseDecimal(row[6]), row.GetInt32(7), row.GetInt32(8)));
+        var supply = ReadRows("SELECT BreedId, Remaining FROM BreedSupply ORDER BY BreedId",
+            row => (row.GetString(0), row.GetInt32(1)));
+        var expected = ExpectedBreeds.OrderBy(b => b.Item1, StringComparer.Ordinal);
+        Assert.Equal(expected.Select(b => (b.Item1, b.Item2, b.Item3, b.Item4, b.Item5, (decimal)b.Item6,
+            (decimal)b.Item7, 100, 0)), breeds);
+        Assert.Equal(expected.Select(b => (b.Item1, b.Item1 == "labrador" ? stock : 3)), supply);
     }
 
     void ReferenceData(int stock)
     {
+        StoredReferenceData(stock);
         var expected = ExpectedBreeds;
         var breeds = Call("a", "pet-dictionary")["breeds"]!.AsArray().ToDictionary(x => (string)x!["breedId"]!);
         var supplies = Call("a", "new-supply")["supplies"]!.AsArray().ToDictionary(x => (string)x!["breedId"]!);
@@ -162,11 +164,6 @@ public partial class Api
         Assert.Equal(expected.Length, supplies.Count);
         foreach (var (breedId, type, breed, lifespanYears, startingDesirability, maintenanceCost, fixedRetailPrice) in expected)
         {
-            Assert.Equal(1L, Sql("""
-                SELECT COUNT(*) FROM Breeds WHERE Id=$p0 AND Type=$p1 AND Name=$p2 AND LifespanYears=$p3
-                AND InitialDesirability=$p4 AND CAST(MaintenanceCost AS REAL)=$p5 AND CAST(RetailPrice AS REAL)=$p6
-                AND InitialHealth=100 AND InitialAgeYears=0
-                """, breedId, type, breed, lifespanYears, startingDesirability, maintenanceCost, fixedRetailPrice));
             Same(new { breedId, type, breed, lifespanYears, startingDesirability, maintenanceCost,
                 startingHealthPercent = 100, startingAgeYears = 0, fixedRetailPrice }, breeds[breedId]);
             Same(new { breedId, breed, newSupplyCount = breedId == "labrador" ? stock : 3 }, supplies[breedId]);
@@ -190,9 +187,9 @@ public partial class Api
     {
         Start();
         StoredReferenceData(3);
+        foreach (var user in new[] { "a", "b", "c" }) Cash(user, 0, 0); // No starting cash is configured.
         Sql("UPDATE BreedSupply SET Remaining=0 WHERE BreedId='labrador'");
         Start();
-        StoredReferenceData(0);
         ReferenceData(0);
     }
 

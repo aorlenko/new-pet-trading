@@ -3,6 +3,7 @@ global using System.Text.Json.Nodes;
 global using System.Text.Json;
 using System.Diagnostics;
 using System.Net.Http.Json;
+using System.Reflection;
 using Microsoft.Data.Sqlite;
 
 // One process and database per case. Kestrel chooses a free loopback port.
@@ -12,23 +13,33 @@ public partial class Api : IDisposable
     readonly Dictionary<string, HttpClient> clients = new();
     readonly List<IDisposable> streams = new();
     Process? server;
+    enum Host { Production, TestEndpoints, RecordRefresh }
+    Host host;
+    static readonly string ShippedApi = typeof(Api).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+        .Single(item => item.Key == "ShippedApi").Value!;
     string Database => $"Data Source={root.FullName}/test.db;Pooling=False";
     const string Session = "identity/session", Feed = "me/notifications", Panel = "me/trader-panel";
 
-    void Start(int? tick = null)
+    void Start(Host api = Host.Production, int? tick = null, bool seedCash = false)
     {
         Stop();
+        host = api;
+        var assembly = host == Host.Production ? ShippedApi : Path.Join(AppContext.BaseDirectory, "Api.dll");
         var info = new ProcessStartInfo("dotnet")
         {
-            ArgumentList = { Path.Join(AppContext.BaseDirectory, "Api.dll"), "--urls", "http://127.0.0.1:0" },
+            ArgumentList = { assembly, "--urls", "http://127.0.0.1:0" },
             WorkingDirectory = root.FullName, RedirectStandardOutput = true
         };
         info.Environment["ConnectionStrings__TradingPets"] = Database;
         info.Environment["Logging__LogLevel__Default"] = "Warning";
         info.Environment["Logging__LogLevel__Microsoft.Hosting.Lifetime"] = "Information";
-        info.Environment["Accounts__StartingCash__trader-a"] = "470";
-        info.Environment["Accounts__StartingCash__trader-b"] = "500";
-        info.Environment["Accounts__StartingCash__trader-c"] = "450";
+        if (host != Host.Production) info.Environment["RecordRefresh"] = (host == Host.RecordRefresh).ToString();
+        foreach (var (trader, cash) in new[] { ("a", "470"), ("b", "500"), ("c", "450") })
+        {
+            var key = "Accounts__StartingCash__trader-" + trader;
+            if (seedCash) info.Environment[key] = cash;
+            else info.Environment.Remove(key);
+        }
         if (tick != null) info.Environment["ValuationScheduler__IntervalSeconds"] = tick.ToString();
         else info.Environment.Remove("ValuationScheduler__IntervalSeconds");
         var ready = new TaskCompletionSource<string>();
@@ -135,21 +146,42 @@ public partial class Api : IDisposable
         return reader;
     }
 
-    static string Line(StreamReader stream, int seconds = 10) =>
-        stream.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(seconds)).GetAwaiter().GetResult()!;
-    static string[] Frame(StreamReader stream, int seconds = 10)
+    static readonly TimeSpan RefreshTimeout = TimeSpan.FromSeconds(5);
+
+    static string Line(StreamReader stream, TimeSpan? timeout = null) =>
+        stream.ReadLineAsync().WaitAsync(timeout ?? RefreshTimeout).GetAwaiter().GetResult()!;
+
+    // Comments, payload and terminating blank line share one deadline.
+    static string[] Frame(StreamReader stream, TimeSpan? timeout = null)
     {
-        var line = Line(stream, seconds);
-        while (line.StartsWith(':')) { Assert.Empty(Line(stream)); line = Line(stream, seconds); }
+        var clock = Stopwatch.StartNew();
+        var budget = timeout ?? RefreshTimeout;
+        string Next()
+        {
+            var remaining = budget - clock.Elapsed;
+            if (remaining <= TimeSpan.Zero) throw new TimeoutException("Refresh frame overdue");
+            return Line(stream, remaining);
+        }
+        var line = Next();
+        while (line.StartsWith(':')) { Assert.Empty(Next()); line = Next(); }
         Assert.Equal("event: refresh", line);
-        var data = Line(stream);
+        var data = Next();
         Assert.StartsWith("data: ", data);
-        Assert.Empty(Line(stream));
+        Assert.Empty(Next());
+        Assert.True(clock.Elapsed <= budget, $"Refresh frame exceeded {budget}");
         var json = JsonNode.Parse(data[6..])!;
         Assert.Single(json.AsObject());
         var resources = json["resources"]!.Deserialize<string[]>()!;
         Assert.Equal(resources.Length, resources.Distinct().Count());
         return resources;
+    }
+
+    // A completed read is an extra event or a closed stream. The readers cannot be used afterwards.
+    static async Task Silent(int seconds, params StreamReader[] readers)
+    {
+        var reads = readers.Select(reader => reader.ReadLineAsync()).ToArray();
+        await Task.Delay(TimeSpan.FromSeconds(seconds));
+        Assert.All(reads, read => Assert.False(read.IsCompleted));
     }
 
     object? Sql(string query, params object[] values)
@@ -163,12 +195,26 @@ public partial class Api : IDisposable
     }
 
     void Pet(string id, string owner = "a", double years = 0, int health = 100, int desirability = 8, string breed = "poodle") =>
-        Sql("INSERT INTO Pets (Id,BreedId,OwnerId,CreatedAt,Health,Desirability) VALUES ($p0,$p1,$p2,$p3,$p4,$p5)",
-            id, breed, "trader-" + owner, DateTimeOffset.UtcNow.AddDays(-365.25 * years), health, desirability);
+        PetAt(id, DateTimeOffset.UtcNow.AddDays(-365.25 * years), owner, health, desirability, breed);
 
-    void Setup(params string[] pets)
+    void PetAt(string id, DateTimeOffset created, string owner, int health, int desirability, string breed) =>
+        Sql("INSERT INTO Pets (Id,BreedId,OwnerId,CreatedAt,Health,Desirability) VALUES ($p0,$p1,$p2,$p3,$p4,$p5)",
+            id, breed, "trader-" + owner, created, health, desirability);
+
+    // Derive the deadline from the creation time that SQLite actually stored.
+    DateTimeOffset PetExpiringAt(DateTimeOffset expiry, string id, string breed, int lifespanYears)
     {
-        Start();
+        var lifespan = TimeSpan.FromDays(365.25 * lifespanYears);
+        PetAt(id, expiry - lifespan, "a", 80, 5, breed);
+        return DateTimeOffset.Parse((string)Sql("SELECT CreatedAt FROM Pets WHERE Id=$p0", id)!,
+            System.Globalization.CultureInfo.InvariantCulture) + lifespan;
+    }
+
+    void Setup(params string[] pets) => Setup(Host.Production, pets);
+
+    void Setup(Host api, params string[] pets)
+    {
+        Start(api);
         Sql("UPDATE TraderCashPositions SET AvailableCash='100.0',LockedCash='0.0'");
         foreach (var pet in pets) Pet(pet);
     }
@@ -176,8 +222,7 @@ public partial class Api : IDisposable
     void Cash(string who, decimal available, decimal locked)
     {
         foreach (var (column, expected) in new[] { ("AvailableCash", available), ("LockedCash", locked) })
-            Assert.Equal(expected, Convert.ToDecimal(Sql($"SELECT {column} FROM TraderCashPositions WHERE TraderId=$p0", "trader-" + who),
-                System.Globalization.CultureInfo.InvariantCulture));
+            Assert.Equal(expected, StoredDecimal($"SELECT {column} FROM TraderCashPositions WHERE TraderId=$p0", "trader-" + who));
     }
 
     string ListPet(string petId, string who = "a", decimal askingPrice = 50) =>

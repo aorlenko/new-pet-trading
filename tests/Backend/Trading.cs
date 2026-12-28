@@ -8,7 +8,7 @@ public partial class Api
     StreamReader[] Subscribe()
     {
         var readers = new[] { "a", "b", "c" }.Select(Listen).ToArray();
-        Call("a", "/test/publishes"); // Discard setup calls.
+        if (host == Host.RecordRefresh) Call("a", "/test/publishes"); // Discard setup calls.
         return readers;
     }
 
@@ -33,9 +33,9 @@ public partial class Api
         Selectors(readers[2], c);
     }
 
-    (string first, string second, string third) Listings()
+    (string first, string second, string third) Listings(Host api = Host.RecordRefresh)
     {
-        Setup();
+        Setup(api);
         foreach (var id in new[] { "first", "second", "third" }) Pet(id, "a", 30, 100, 9, "bulldog");
         return (ListPet("first"), ListPet("second"), ListPet("third"));
     }
@@ -121,7 +121,7 @@ public partial class Api
     [Fact]
     public async Task ConcurrentBidsKeepOneActiveAndConsistentLocks()
     {
-        var (id, _, _) = Listings();
+        var (id, _, _) = Listings(Host.Production);
         var codes = await Race(() => Call("b", Offers(id), 0, new { amount = 55 }),
             () => Call("c", Offers(id), 0, new { amount = 60 }));
         Assert.All(codes, status => Assert.Equal(201, status));
@@ -165,7 +165,7 @@ public partial class Api
     [Fact]
     public void ReleaseJoinsDelistingOrSettlementAndRollsBack()
     {
-        var (first, second, _) = Listings();
+        var (first, second, _) = Listings(Host.TestEndpoints);
         var bid = Bid(first, 40);
         var path = $"/test/release/{first}/Rejected?close=true&commit=";
         Post("a", path + "true&expectedBidId=stale", 404);
@@ -236,20 +236,22 @@ public partial class Api
         Assert.Equal(expected, decimal.Parse(price, System.Globalization.CultureInfo.InvariantCulture));
     }
 
-    string[] SnapshotRows(string query)
+    string[] SnapshotRows(string query) => ReadRows(query, reader =>
+    {
+        var values = new object[reader.FieldCount];
+        reader.GetValues(values);
+        return JsonSerializer.Serialize(values);
+    });
+
+    T[] ReadRows<T>(string query, Func<Microsoft.Data.Sqlite.SqliteDataReader, T> read)
     {
         using var db = new Microsoft.Data.Sqlite.SqliteConnection(Database);
         db.Open();
         using var command = db.CreateCommand();
         command.CommandText = query;
         using var reader = command.ExecuteReader();
-        var rows = new List<string>();
-        while (reader.Read())
-        {
-            var values = new object[reader.FieldCount];
-            reader.GetValues(values);
-            rows.Add(JsonSerializer.Serialize(values));
-        }
+        var rows = new List<T>();
+        while (reader.Read()) rows.Add(read(reader));
         return rows.ToArray();
     }
 
@@ -449,7 +451,6 @@ public partial class Api
         Same("bid_inactive", Post("a", Accept(bid), 409)["code"]);
         Frames(readers, SharedSale + " sellerActiveBid traderPanel notifications",
             SharedSale + " ownBids traderPanel notifications", SharedSale);
-        Barrier(readers);
         Assert.Equal(new[] { """["current","trader-a"]""", """["expired","trader-b"]""" },
             SnapshotRows("SELECT Id, OwnerId FROM Pets ORDER BY Id"));
         Assert.Equal(new[] { "[0]" }, SnapshotRows("SELECT IsActive FROM Listings"));
@@ -469,6 +470,7 @@ public partial class Api
         }
         Assert.Empty(Notices("c"));
         Same(new { bids = Array.Empty<object>() }, Call("b", "me/bids"));
+        await Silent(1, readers);
     }
 
     [Fact]
@@ -501,7 +503,7 @@ public partial class Api
     }
 
     [Fact]
-    public void FailedNoticeWriteRollsBackSettlement()
+    public async Task FailedNoticeWriteRollsBackSettlement()
     {
         Setup("current");
         var bid = Bid(ListPet("current"), 50);
@@ -510,7 +512,6 @@ public partial class Api
         FailNotice("bidAccepted");
         Post("a", Accept(bid), 500);
         Assert.Equal(balances, Balances());
-        Barrier(readers);
         Assert.Equal(new[] { "[1]" }, SnapshotRows("SELECT IsActive FROM Listings"));
         Assert.Equal(new[] { """["Active"]""" }, SnapshotRows("SELECT Status FROM Bids"));
         Assert.Equal("trader-a", Sql("SELECT OwnerId FROM Pets"));
@@ -518,9 +519,12 @@ public partial class Api
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM BidNotices WHERE Kind='bidAccepted'"));
         Cash("a", 100, 0);
         Cash("b", 50, 50);
+        await Silent(1, readers);
         Sql("DROP TRIGGER FailNotice");
+        readers = Subscribe();
         Post("a", Accept(bid));
         Frames(readers, SharedSale + " sellerActiveBid traderPanel notifications",
             SharedSale + " ownBids traderPanel notifications", SharedSale);
+        await Silent(1, readers);
     }
 }
