@@ -50,9 +50,12 @@ public partial class Api
         var shortfalls = new[] { new { breed = "Labrador", requestedQuantity = 2, newSupplyCount = 1 } };
         Same(new { code = "insufficient_new_supply", shortfalls }, Call("b", Purchase, 409, order));
         Assert.Equal(before, PurchaseState());
-        Same(new { code = "insufficient_new_supply_and_available_cash", availableCash = 100, totalRetailPrice = 200, shortfalls },
-            Call("a", Purchase, 409, order));
-        Assert.Equal(before, PurchaseState());
+        foreach (var request in new[] { Order(("Labrador", 2)), order })
+        {
+            Same(new { code = "insufficient_new_supply_and_available_cash", availableCash = 100, totalRetailPrice = 200, shortfalls },
+                Call("a", Purchase, 409, request));
+            Assert.Equal(before, PurchaseState());
+        }
         var huge = Call("a", Purchase, 409, Order(("Labrador", long.MaxValue), ("Labrador", 1), ("Beagle", 4)));
         Same(new {
             code = "insufficient_new_supply_and_available_cash", availableCash = 100,

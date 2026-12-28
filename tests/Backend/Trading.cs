@@ -26,11 +26,11 @@ public partial class Api
         Call("a", "/test/publishes"); // Discard the barrier.
     }
 
-    static void Frames(StreamReader[] readers, string a, string b, string c)
+    static void Frames(StreamReader[] readers, string a, string b, string c, Task<string?>[]? firstLines = null)
     {
-        Selectors(readers[0], a);
-        Selectors(readers[1], b);
-        Selectors(readers[2], c);
+        var expected = new[] { a, b, c };
+        for (int i = 0; i < expected.Length; i++)
+            Assert.Equal(expected[i].Split(' ').Order(), Frame(readers[i], firstLine: firstLines?[i]).Order());
     }
 
     (string first, string second, string third) Listings(Host api = Host.RecordRefresh)
@@ -483,6 +483,7 @@ public partial class Api
         var pending = Balances();
         Same("bid_inactive", Post("a", Accept(old), 409)["code"]);
         Assert.Equal(pending, Balances());
+        Cash("a", 100, 0);
         Cash("b", 100, 0);
         Cash("c", 75, 25);
         Same(new { bidId, listingId, petId = "current", sellerTraderId = "trader-a", buyerTraderId = "trader-c",
@@ -519,12 +520,11 @@ public partial class Api
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM BidNotices WHERE Kind='bidAccepted'"));
         Cash("a", 100, 0);
         Cash("b", 50, 50);
-        await Silent(1, readers);
+        var firstLines = await Silent(1, readers);
         Sql("DROP TRIGGER FailNotice");
-        readers = Subscribe();
         Post("a", Accept(bid));
         Frames(readers, SharedSale + " sellerActiveBid traderPanel notifications",
-            SharedSale + " ownBids traderPanel notifications", SharedSale);
+            SharedSale + " ownBids traderPanel notifications", SharedSale, firstLines);
         await Silent(1, readers);
     }
 }

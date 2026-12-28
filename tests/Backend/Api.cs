@@ -153,7 +153,7 @@ public partial class Api : IDisposable
         stream.ReadLineAsync().WaitAsync(timeout ?? RefreshTimeout).GetAwaiter().GetResult()!;
 
     // Comments, payload and terminating blank line share one deadline.
-    static string[] Frame(StreamReader stream, TimeSpan? timeout = null)
+    static string[] Frame(StreamReader stream, TimeSpan? timeout = null, Task<string?>? firstLine = null)
     {
         var clock = Stopwatch.StartNew();
         var budget = timeout ?? RefreshTimeout;
@@ -163,7 +163,7 @@ public partial class Api : IDisposable
             if (remaining <= TimeSpan.Zero) throw new TimeoutException("Refresh frame overdue");
             return Line(stream, remaining);
         }
-        var line = Next();
+        var line = firstLine == null ? Next() : firstLine.WaitAsync(budget).GetAwaiter().GetResult()!;
         while (line.StartsWith(':')) { Assert.Empty(Next()); line = Next(); }
         Assert.Equal("event: refresh", line);
         var data = Next();
@@ -177,12 +177,13 @@ public partial class Api : IDisposable
         return resources;
     }
 
-    // A completed read is an extra event or a closed stream. The readers cannot be used afterwards.
-    static async Task Silent(int seconds, params StreamReader[] readers)
+    // Keep each pending read so a subsequent frame can resume on the same subscription.
+    static async Task<Task<string?>[]> Silent(int seconds, params StreamReader[] readers)
     {
         var reads = readers.Select(reader => reader.ReadLineAsync()).ToArray();
         await Task.Delay(TimeSpan.FromSeconds(seconds));
         Assert.All(reads, read => Assert.False(read.IsCompleted));
+        return reads;
     }
 
     object? Sql(string query, params object[] values)
