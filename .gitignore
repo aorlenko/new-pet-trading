@@ -14,3 +14,8 @@
 *.sqlite-*
 *.sqlite3
 *.sqlite3-*
+
+
+/tests/**/bin/
+/tests/**/obj/
+/tests/**/TestResults/

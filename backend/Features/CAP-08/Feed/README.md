@@ -13,7 +13,7 @@ discard the IDs. The feed reads the authenticated Trader's notices by event
 time, with insertion order breaking timestamp ties.
 
 From the repository root, run
-`python backend/Features/CAP-08/Feed/tests/test_feed.py`. The scenario starts a
+`dotnet test tests/Backend --filter FullyQualifiedName~PrivateFeed`. The scenario starts a
 disposable backend and SQLite database. Its test producer exercises all bid
 outcomes, transaction rollback, and recipient-scoped refresh. The producer
 exists only in the disposable test copy.
