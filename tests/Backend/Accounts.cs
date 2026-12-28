@@ -70,7 +70,7 @@ public partial class Api
 
     JsonArray Notices(string who, string query = "")
     {
-        var feed = Call(who, Feed + query, inspect: r => Assert.True(r.Headers.CacheControl!.NoStore));
+        var feed = Call(who, Feed + query, inspect: ExactNoStore);
         Assert.Equal("notifications", Assert.Single(feed.AsObject()).Key);
         return feed["notifications"]!.AsArray();
     }

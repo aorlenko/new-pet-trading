@@ -117,6 +117,9 @@ public partial class Api : IDisposable
         return result;
     }
 
+    static void ExactNoStore(HttpResponseMessage response) =>
+        Assert.Equal("no-store", response.Headers.NonValidated["Cache-Control"].ToString());
+
     StreamReader Listen(string who) => Listen(who, "refresh");
     StreamReader Listen(string who, string path)
     {
@@ -124,7 +127,7 @@ public partial class Api : IDisposable
         streams.Add(response);
         response.EnsureSuccessStatusCode();
         Assert.Equal("text/event-stream", response.Content.Headers.ContentType!.MediaType);
-        Assert.True(response.Headers.CacheControl!.NoStore);
+        ExactNoStore(response);
         var reader = new StreamReader(response.Content.ReadAsStream());
         streams.Add(reader);
         Assert.Equal(": connected", Line(reader));
@@ -194,8 +197,11 @@ public partial class Api : IDisposable
     string Bid(string id, decimal amount, string who = "b")
     {
         var result = Call(who, $"listings/{id}/bids", 201, new { amount });
-        Same("active", result["status"]);
-        return (string)result["bidId"]!;
+        var bidId = (string)result["bidId"]!;
+        Assert.False(string.IsNullOrWhiteSpace(bidId));
+        var petId = (string)Sql("SELECT PetId FROM Listings WHERE ListingId=$p0", id)!;
+        Same(new { bidId, listingId = id, petId, amount, status = "active" }, result);
+        return bidId;
     }
 
     JsonNode RaceRequest(string path, object? body = null, string who = "a")

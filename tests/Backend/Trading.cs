@@ -5,7 +5,26 @@ public partial class Api
     const string Batch = "bids/batch";
     static object Entry(string listingId, decimal amount) => new { listingId, amount };
     JsonArray Own(string who) => Call(who, "me/bids")["bids"]!.AsArray();
-    StreamReader[] Subscribe() => new[] { "a", "b", "c" }.Select(Listen).ToArray();
+    StreamReader[] Subscribe()
+    {
+        var readers = new[] { "a", "b", "c" }.Select(Listen).ToArray();
+        Call("a", "/test/publishes"); // Discard setup calls.
+        return readers;
+    }
+
+    // Exact publish calls since the last check, then the same events and nothing else on each stream.
+    void Published(StreamReader[] readers, params (string a, string b, string c)[] calls)
+    {
+        static string[] Split(string selectors) =>
+            selectors.Split(' ', StringSplitOptions.RemoveEmptyEntries).Order(StringComparer.Ordinal).ToArray();
+        var expected = calls.Select(call => new[] { Split(call.a), Split(call.b), Split(call.c) }).ToArray();
+        Same(expected, Call("a", "/test/publishes"));
+        foreach (var call in expected)
+            for (int i = 0; i < readers.Length; i++)
+                if (call[i].Length > 0) Assert.Equal(call[i], Frame(readers[i]).Order(StringComparer.Ordinal));
+        Barrier(readers);
+        Call("a", "/test/publishes"); // Discard the barrier.
+    }
 
     static void Frames(StreamReader[] readers, string a, string b, string c)
     {
@@ -38,24 +57,21 @@ public partial class Api
             Same("invalid_request", Call("b", Offers(id), 400, raw)["code"]);
         var bid = Bid(id, 55);
         Cash("b", 45, 55);
-        Frames(readers, SellerChange, BuyerChange, "leaderboard");
-        Barrier(readers);
+        Published(readers, (SellerChange, BuyerChange, "leaderboard"));
         Same("equal_to_active_bid", Call("c", Offers(id), 409, new { amount = 55 })["code"]);
         Assert.Empty(Own("c"));
         Assert.Empty(Notices("c"));
-        Barrier(readers);
+        Published(readers);
         var lower = Call("c", Offers(id), 201, new { amount = 52 });
         Same("rejected", lower["status"]);
         Same("below active bid", lower["reason"]);
-        Selectors(readers[2], "notifications ownBids");
-        Barrier(readers);
+        Published(readers, ("", "", "notifications ownBids"));
         Cash("c", 100, 0);
         Same(bid, Call("a", Active(id))["bidId"]);
         var replacement = Call("c", Offers(id), 201, new { amount = 60 });
         Same("active", replacement["status"]);
         var higher = replacement["bidId"]!.GetValue<string>();
-        Frames(readers, SellerChange, BuyerChange, BuyerChange);
-        Barrier(readers);
+        Published(readers, (SellerChange, BuyerChange, BuyerChange));
         Cash("b", 100, 0);
         Cash("c", 40, 60);
         Assert.Empty(Own("a"));
@@ -91,18 +107,14 @@ public partial class Api
         Same("insufficient available cash", error["bid"]!["reason"]);
         Assert.Contains(Own("c"), row => JsonNode.DeepEquals(row, error["bid"]));
         Same("bidRejected", Notices("c").Last()!["kind"]);
-        Selectors(readers[2], "notifications ownBids");
-        Barrier(readers);
+        Published(readers, ("", "", "notifications ownBids"));
         Cash("c", 65, 35);
         Call("a", Active(second), 204);
         Bid(second, 65, "c");
         Cash("c", 0, 100);
-        Frames(readers, SellerChange, "leaderboard", BuyerChange);
-        Barrier(readers);
+        Published(readers, (SellerChange, "leaderboard", BuyerChange));
         Bid(third, 0, "c");
-        Selectors(readers[0], "notifications sellerActiveBid");
-        Selectors(readers[2], "notifications ownBids");
-        Barrier(readers);
+        Published(readers, ("notifications sellerActiveBid", "", "notifications ownBids"));
         Cash("c", 0, 100);
     }
 
@@ -142,8 +154,8 @@ public partial class Api
             Cash("b", 60, 40);
             Cash("c", 100, 0);
             Assert.Empty(Own("c"));
+            Published(readers);
         }
-        Barrier(readers);
         var ids = Apply(50,50,200);
         Same(new[] { first, second }.Select(id => (string)Call("a", Active(id))["bidId"]!), ids);
         Cash("b", 100, 0);
@@ -197,8 +209,7 @@ public partial class Api
         Cash("c", 0, 100);
         Assert.Equal(new[] { "bidHighest", "bidOutbid" }, Notices("b").Select(x => (string)x!["kind"]!));
         Assert.Equal(new[] { "bidHighest", "bidHighest" }, Notices("c").Select(x => (string)x!["kind"]!));
-        Frames(readers, SellerChange, BuyerChange, BuyerChange);
-        Barrier(readers);
+        Published(readers, (SellerChange, BuyerChange, BuyerChange));
     }
 
     static void Refused(JsonNode error, string code, int? index = null)
@@ -270,8 +281,8 @@ public partial class Api
             Assert.Equal(originalNotices, SnapshotRows(notices));
             Cash("b", 60, 40);
             Cash("c", 80, 20);
+            Published(readers);
         }
-        Barrier(readers);
     }
 
     [Fact]
@@ -298,7 +309,7 @@ public partial class Api
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM Bids"));
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM BidNotices"));
         Cash("c", 100, 0);
-        Barrier(readers);
+        Published(readers);
     }
 
     string DecisionListing()

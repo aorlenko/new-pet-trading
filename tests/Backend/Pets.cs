@@ -11,7 +11,7 @@ public partial class Api
     ];
 
     [Fact]
-    public void PurchaseRejectionsAndRefreshVisibility()
+    public async Task PurchaseRejectionsAndRefreshVisibility()
     {
         Setup();
         Sql("UPDATE TraderCashPositions SET AvailableCash='300.0',LockedCash='150.0' WHERE TraderId='trader-a'");
@@ -75,10 +75,13 @@ public partial class Api
         Assert.Equal(shared, Frame(b));
         Assert.Equal("traderPanel", Assert.Single(Frame(b)));
         Assert.Equal(shared, Frame(a));
-        Barrier([a, b]);
         Assert.Equal(0L, Sql("SELECT Remaining FROM BreedSupply WHERE BreedId='labrador'"));
         Assert.Equal(2L, Sql("SELECT Remaining FROM BreedSupply WHERE BreedId='goldfish'"));
         Assert.Equal(3L, Sql("SELECT Remaining FROM BreedSupply WHERE BreedId='beagle'"));
+        // A completed read is a late event or a closed stream.
+        var reads = new[] { a.ReadLineAsync(), b.ReadLineAsync() };
+        await Task.Delay(TimeSpan.FromSeconds(5));
+        Assert.All(reads, read => Assert.False(read.IsCompleted));
     }
 
     [Fact]

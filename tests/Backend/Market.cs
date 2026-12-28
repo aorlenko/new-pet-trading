@@ -78,12 +78,11 @@ public partial class Api
     [Fact]
     public void SellerWithdrawsAndRelistsPoodle()
     {
-        Setup("pet");
+        Setup();
+        Pet("pet", years: 30, desirability: 9);
         var listingId = ListPet("pet");
         var bidId = Bid(listingId, 40);
-        var owner = Listen("a");
-        var buyer = Listen("b");
-        var other = Listen("c");
+        var readers = Subscribe();
         Call("c", "pets/pet/lifecycle");
         ExpectEmpty401(Withdraw(listingId), method: "POST");
         foreach (var who in new[] { "b", "c" })
@@ -91,12 +90,12 @@ public partial class Api
         Same("listing_not_found", Post("a", Withdraw("missing"), 404)["code"]);
         Same("invalid_listing_id", Post("a", Withdraw("%20"), 400)["code"]);
         Same("listing_already_active", Call("a", "listings", 409, new { petId = "pet", askingPrice = 65 })["code"]);
-        Barrier([owner, buyer, other]);
+        Published(readers);
         Cash("b", 60, 40);
         Same(new { listingId, petId = "pet", status = "withdrawn" }, Post("a", Withdraw(listingId)));
-        Selectors(owner, "leaderboard marketView petAnalysis sellerActiveBid traderPanel");
-        Selectors(buyer, "leaderboard marketView notifications ownBids petAnalysis petLifecycle traderPanel");
-        Selectors(other, "leaderboard marketView petAnalysis petLifecycle");
+        Published(readers, ("leaderboard marketView petAnalysis sellerActiveBid traderPanel",
+            "leaderboard marketView notifications ownBids petAnalysis petLifecycle traderPanel",
+            "leaderboard marketView petAnalysis petLifecycle"));
         Cash("b", 100, 0);
         Cash("a", 100, 0);
         Assert.Equal(0L, Sql("SELECT IsActive FROM Listings WHERE ListingId=$p0", listingId));
@@ -110,12 +109,11 @@ public partial class Api
             SnapshotRows("SELECT RecipientId, Message FROM BidNotices WHERE Kind='bidRejected'"));
         OneRejection();
         Assert.Contains(Notices("b"), x => (string?)x!["message"] == message);
-        Barrier([owner, buyer, other]);
-        var relisted = ListPet("pet");
+        var relisted = ListPet("pet", askingPrice: 65);
         var staleReaders = Subscribe();
         Assert.NotEqual(listingId, relisted);
         Same("listing_not_active", Post("a", Withdraw(listingId), 409)["code"]);
-        Barrier(staleReaders);
+        Published(staleReaders);
         Cash("b", 100, 0);
         Assert.Equal(relisted, Sql("SELECT ListingId FROM Listings WHERE IsActive=1"));
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM Bids WHERE ListingId=$p0", relisted));
@@ -125,16 +123,13 @@ public partial class Api
     [Fact]
     public void WithdrawalWithoutBidsOnlyClosesListing()
     {
-        Setup("pet");
+        Setup();
+        Pet("pet", years: 30, desirability: 9);
         var listing = ListPet("pet");
-        var owner = Listen("a");
-        var other = Listen("b");
-        var third = Listen("c");
+        var readers = Subscribe();
         Post("a", Withdraw(listing));
-        Selectors(owner, "marketView petAnalysis sellerActiveBid traderPanel");
-        Selectors(other, "marketView petAnalysis petLifecycle");
-        Selectors(third, "marketView petAnalysis petLifecycle");
-        Barrier([owner, other, third]);
+        Published(readers, ("marketView petAnalysis sellerActiveBid traderPanel",
+            "marketView petAnalysis petLifecycle", "marketView petAnalysis petLifecycle"));
         Cash("a", 100, 0);
         Cash("b", 100, 0);
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM BidNotices"));
@@ -146,14 +141,15 @@ public partial class Api
     [Fact]
     public void NoticeFailureRollsBackWithdrawalAndRetryReleasesOnlyOneBid()
     {
-        Setup("pet", "other");
+        Setup();
+        foreach (var pet in new[] { "pet", "other" }) Pet(pet, years: 30, desirability: 9);
         var listing = ListPet("pet");
         var first = Bid(listing, 40);
-        var second = Bid(ListPet("other"), 15);
+        var second = Bid(ListPet("other", askingPrice: 30), 15);
         FailNotice("bidRejected");
         var readers = Subscribe();
         Post("a", Withdraw(listing), 500);
-        Barrier(readers);
+        Published(readers);
         Assert.Equal(1L, Sql("SELECT IsActive FROM Listings WHERE ListingId=$p0", listing));
         Assert.Equal("Active", Sql("SELECT Status FROM Bids WHERE BidId=$p0", first));
         Assert.Equal(DBNull.Value, Sql("SELECT Reason FROM Bids WHERE BidId=$p0", first));
@@ -180,13 +176,10 @@ public partial class Api
         CheckWithdrawalRefresh(readers);
     }
 
-    void CheckWithdrawalRefresh(StreamReader[] readers)
-    {
-        Frames(readers, "marketView petAnalysis sellerActiveBid traderPanel",
+    void CheckWithdrawalRefresh(StreamReader[] readers) =>
+        Published(readers, ("marketView petAnalysis sellerActiveBid traderPanel",
             "marketView notifications ownBids petAnalysis petLifecycle traderPanel",
-            "marketView petAnalysis petLifecycle");
-        Barrier(readers);
-    }
+            "marketView petAnalysis petLifecycle"));
 
     [Fact]
     public void WithdrawalUsesLatestSettledPriceForLeaderboard()
@@ -397,7 +390,7 @@ public partial class Api
             foreach (var user in new[] { "a", "b", "c" })
             {
                 Same(expected[user[0] - 'a'], Call(user, Panel)["totalPortfolioValue"]);
-                var result = Call(user, "leaderboard", inspect: r => Assert.True(r.Headers.CacheControl!.NoStore));
+                var result = Call(user, "leaderboard", inspect: ExactNoStore);
                 Assert.Single(result.AsObject());
                 var rows = result["entries"]!.AsArray().OrderBy(x => (string?)x!["traderName"]).ToArray();
                 Assert.Equal(3, rows.Length);
