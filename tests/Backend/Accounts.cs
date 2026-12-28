@@ -40,10 +40,10 @@ public partial class Api
     public void SwitchingAccountsOnlyReplacesOneSession()
     {
         Start();
-        Login("b", "a");
-        Login("a", "c");
-        Assert.Equal("trader-c", (string?)Call("a", Session)["traderId"]);
-        Assert.Equal("trader-a", (string?)Call("b", Session)["traderId"]);
+        var unchanged = Login("b", "a");
+        var switched = Login("a", "c");
+        Same(switched, Call("a", Session));
+        Same(unchanged, Call("b", Session));
     }
 
     [Fact]
@@ -116,30 +116,46 @@ public partial class Api
         Assert.Empty(Notices("c", "?traderId=trader-a"));
     }
 
+    static readonly (string, string, string, int, int, int, int)[] ExpectedBreeds = {
+        ("labrador", "Dog", "Labrador", 12, 8, 5, 100),
+        ("beagle", "Dog", "Beagle", 13, 7, 4, 90),
+        ("poodle", "Dog", "Poodle", 14, 9, 6, 110),
+        ("bulldog", "Dog", "Bulldog", 10, 6, 7, 80),
+        ("pit-bull", "Dog", "Pit Bull", 11, 5, 5, 70),
+        ("siamese", "Cat", "Siamese", 15, 9, 4, 90),
+        ("persian", "Cat", "Persian", 14, 8, 6, 85),
+        ("maine-coon", "Cat", "Maine Coon", 16, 7, 5, 80),
+        ("bengal", "Cat", "Bengal", 12, 6, 5, 75),
+        ("sphynx", "Cat", "Sphynx", 13, 5, 7, 70),
+        ("parakeet", "Bird", "Parakeet", 8, 7, 3, 25),
+        ("canary", "Bird", "Canary", 10, 6, 2, 20),
+        ("cockatiel", "Bird", "Cockatiel", 12, 8, 3, 30),
+        ("macaw", "Bird", "Macaw", 50, 9, 8, 120),
+        ("lovebird", "Bird", "Lovebird", 15, 5, 3, 15),
+        ("goldfish", "Fish", "Goldfish", 10, 5, 2, 5),
+        ("betta", "Fish", "Betta", 5, 6, 1, 6),
+        ("guppy", "Fish", "Guppy", 3, 4, 1, 4),
+        ("angelfish", "Fish", "Angelfish", 8, 7, 2, 8),
+        ("clownfish", "Fish", "Clownfish", 6, 8, 3, 10),
+    };
+
+    void StoredReferenceData(int stock)
+    {
+        static IEnumerable<string> Sorted(IEnumerable<string> rows) => rows.Order(StringComparer.Ordinal);
+        Assert.Equal(Sorted(ExpectedBreeds.Select(b => JsonSerializer.Serialize(new object[]
+                { b.Item1, b.Item2, b.Item3, b.Item4, b.Item5, b.Item6, b.Item7, 100, 0 }))),
+            Sorted(SnapshotRows("""
+                SELECT Id, Type, Name, LifespanYears, InitialDesirability, CAST(MaintenanceCost AS REAL),
+                CAST(RetailPrice AS REAL), CAST(InitialHealth AS REAL), CAST(InitialAgeYears AS REAL) FROM Breeds
+                """)));
+        Assert.Equal(Sorted(ExpectedBreeds.Select(b => JsonSerializer.Serialize(new object[]
+                { b.Item1, b.Item1 == "labrador" ? stock : 3 }))),
+            Sorted(SnapshotRows("SELECT BreedId, Remaining FROM BreedSupply")));
+    }
+
     void ReferenceData(int stock)
     {
-        (string, string, string, int, int, int, int)[] expected = {
-            ("labrador", "Dog", "Labrador", 12, 8, 5, 100),
-            ("beagle", "Dog", "Beagle", 13, 7, 4, 90),
-            ("poodle", "Dog", "Poodle", 14, 9, 6, 110),
-            ("bulldog", "Dog", "Bulldog", 10, 6, 7, 80),
-            ("pit-bull", "Dog", "Pit Bull", 11, 5, 5, 70),
-            ("siamese", "Cat", "Siamese", 15, 9, 4, 90),
-            ("persian", "Cat", "Persian", 14, 8, 6, 85),
-            ("maine-coon", "Cat", "Maine Coon", 16, 7, 5, 80),
-            ("bengal", "Cat", "Bengal", 12, 6, 5, 75),
-            ("sphynx", "Cat", "Sphynx", 13, 5, 7, 70),
-            ("parakeet", "Bird", "Parakeet", 8, 7, 3, 25),
-            ("canary", "Bird", "Canary", 10, 6, 2, 20),
-            ("cockatiel", "Bird", "Cockatiel", 12, 8, 3, 30),
-            ("macaw", "Bird", "Macaw", 50, 9, 8, 120),
-            ("lovebird", "Bird", "Lovebird", 15, 5, 3, 15),
-            ("goldfish", "Fish", "Goldfish", 10, 5, 2, 5),
-            ("betta", "Fish", "Betta", 5, 6, 1, 6),
-            ("guppy", "Fish", "Guppy", 3, 4, 1, 4),
-            ("angelfish", "Fish", "Angelfish", 8, 7, 2, 8),
-            ("clownfish", "Fish", "Clownfish", 6, 8, 3, 10),
-        };
+        var expected = ExpectedBreeds;
         var breeds = Call("a", "pet-dictionary")["breeds"]!.AsArray().ToDictionary(x => (string)x!["breedId"]!);
         var supplies = Call("a", "new-supply")["supplies"]!.AsArray().ToDictionary(x => (string)x!["breedId"]!);
         Assert.Equal(expected.Length, breeds.Count);
@@ -173,12 +189,10 @@ public partial class Api
     public void SeedAllBreedsAndKeepDepletedSupplyAcrossRestarts()
     {
         Start();
-        Assert.Equal(20L, Sql("SELECT COUNT(*) FROM Breeds"));
-        Assert.Equal(20L, Sql("SELECT COUNT(*) FROM BreedSupply WHERE Remaining=3"));
+        StoredReferenceData(3);
         Sql("UPDATE BreedSupply SET Remaining=0 WHERE BreedId='labrador'");
         Start();
-        Assert.Equal(19L, Sql("SELECT COUNT(*) FROM BreedSupply WHERE Remaining=3"));
-        Assert.Equal(0L, Sql("SELECT Remaining FROM BreedSupply WHERE BreedId='labrador'"));
+        StoredReferenceData(0);
         ReferenceData(0);
     }
 

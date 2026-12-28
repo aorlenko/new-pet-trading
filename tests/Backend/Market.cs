@@ -29,8 +29,8 @@ public partial class Api
             active["isActive"] = true;
             Same(new { activeListings = new[] { active }, pet = before }, Call("a", state));
         }
-        Selectors(seller, "marketView petAnalysis traderPanel");
-        Selectors(viewer, "marketView petAnalysis");
+        Assert.Equal(new[] { "marketView", "petAnalysis", "traderPanel" }, Frame(seller));
+        Assert.Equal(new[] { "marketView", "petAnalysis" }, Frame(viewer));
         CheckActive(original);
         Same("listing_already_active", Call("a", "listings", 409, new { petId = "expired", askingPrice = 1 })["code"]);
         Post("a", "/test/listing-refresh-barrier", 204);
@@ -90,6 +90,7 @@ public partial class Api
             Same("listing_not_yours", Post(who, Withdraw(listingId), 403)["code"]);
         Same("listing_not_found", Post("a", Withdraw("missing"), 404)["code"]);
         Same("invalid_listing_id", Post("a", Withdraw("%20"), 400)["code"]);
+        Same("listing_already_active", Call("a", "listings", 409, new { petId = "pet", askingPrice = 65 })["code"]);
         Barrier([owner, buyer, other]);
         Cash("b", 60, 40);
         Same(new { listingId, petId = "pet", status = "withdrawn" }, Post("a", Withdraw(listingId)));
@@ -98,11 +99,17 @@ public partial class Api
         Selectors(other, "leaderboard marketView petAnalysis petLifecycle");
         Cash("b", 100, 0);
         Cash("a", 100, 0);
+        Assert.Equal(0L, Sql("SELECT IsActive FROM Listings WHERE ListingId=$p0", listingId));
+        Assert.Equal("trader-a", Sql("SELECT OwnerId FROM Pets WHERE Id='pet'"));
         Call("a", "pets/pet/lifecycle");
         Call("c", "pets/pet/lifecycle", 404);
         Same(new[] { new { bidId, listingId, petId = "pet", amount = 40, status = "rejected", reason = "listing withdrawn" } },
             Call("b", "me/bids")["bids"]);
-        Assert.Contains(Notices("b"), x => (string?)x!["message"] == "Your $40 bid on the Poodle was rejected because Trader A withdrew the listing.");
+        const string message = "Your $40 bid on the Poodle was rejected because Trader A withdrew the listing.";
+        void OneRejection() => Assert.Equal(new[] { JsonSerializer.Serialize(new[] { "trader-b", message }) },
+            SnapshotRows("SELECT RecipientId, Message FROM BidNotices WHERE Kind='bidRejected'"));
+        OneRejection();
+        Assert.Contains(Notices("b"), x => (string?)x!["message"] == message);
         Barrier([owner, buyer, other]);
         var relisted = ListPet("pet");
         var staleReaders = Subscribe();
@@ -112,7 +119,7 @@ public partial class Api
         Cash("b", 100, 0);
         Assert.Equal(relisted, Sql("SELECT ListingId FROM Listings WHERE IsActive=1"));
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM Bids WHERE ListingId=$p0", relisted));
-        Assert.Equal(1L, Sql("SELECT COUNT(*) FROM BidNotices WHERE Kind='bidRejected'"));
+        OneRejection();
     }
 
     [Fact]
@@ -129,6 +136,7 @@ public partial class Api
         Selectors(third, "marketView petAnalysis petLifecycle");
         Barrier([owner, other, third]);
         Cash("a", 100, 0);
+        Cash("b", 100, 0);
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM BidNotices"));
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM Bids"));
     }
@@ -194,6 +202,27 @@ public partial class Api
     }
 
     [Fact]
+    public void WithdrawalUsesLatestSettledBidWithoutAPriceRow()
+    {
+        Setup();
+        Pet("pet", years: 30);
+        Sql("""
+            INSERT INTO Listings (ListingId,PetId,SellerId,AskingPrice,ListedAt,IsActive)
+            VALUES ('earlier','pet','trader-a','30',1,0), ('latest','pet','trader-c','40',2,0)
+            """);
+        Sql("""
+            INSERT INTO Bids (BidId,ListingId,PetId,BuyerId,Amount,Status)
+            VALUES ('earlier-bid','earlier','pet','trader-c','30','Settled'), ('latest-bid','latest','pet','trader-a','40','Settled')
+            """);
+        var listing = ListPet("pet");
+        Bid(listing, 40);
+        Assert.Equal(0L, Sql("SELECT COUNT(*) FROM PetTradePrices"));
+        var readers = Subscribe();
+        Post("a", Withdraw(listing));
+        CheckWithdrawalRefresh(readers);
+    }
+
+    [Fact]
     public void MarketRequiresAuthentication()
     {
         Start();
@@ -251,6 +280,7 @@ public partial class Api
         Analyze("unknown", 404);
         Analyze(poodle.ToUpperInvariant(), 404);
         Post("a", Withdraw(poodle));
+        Analyze(poodle, 404);
         Same(new { listings = new[] { dogRow } }, Call("c", market));
         var newListing = CreateListing(pet, "a", 80);
         CheckOrder(newListing);
@@ -278,13 +308,11 @@ public partial class Api
         Pet("retail", years: 30);
         Pet("traded", "b", 30);
         Pet("private", "b", 30);
-        void PrivateNoStore(HttpResponseMessage r) =>
-            Assert.True(r.Headers.CacheControl!.Private && r.Headers.CacheControl.NoStore);
-        Same(new { code = "authenticationRequired" }, Call("-", Panel, 401, inspect: PrivateNoStore));
+        Same(new { code = "authenticationRequired" }, Call("-", Panel, 401));
         Post("b", Accept(Bid(ListPet("traded", "b"), 25, "a")));
         var listingId = ListPet("retail", "a", 60);
         var bid = Bid(listingId, 12);
-        var panel = Call("a", Panel + "?traderId=trader-b", inspect: PrivateNoStore);
+        var panel = Call("a", Panel + "?traderId=trader-b");
         var rows = panel["inventory"]!.AsArray().ToDictionary(x => (string)x!["lifecycle"]!["petId"]!);
         var intrinsic = (decimal)rows["live"]!["lifecycle"]!["intrinsicValue"]!;
         Assert.True(intrinsic > 0);

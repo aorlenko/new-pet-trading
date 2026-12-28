@@ -46,7 +46,7 @@ public partial class Api : IDisposable
             clients[user] = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
                 { BaseAddress = new Uri(url + "/api/v1/"), Timeout = TimeSpan.FromSeconds(15) };
         using var health = clients["-"].GetAsync("/health/ready").GetAwaiter().GetResult();
-        health.EnsureSuccessStatusCode();
+        Assert.Equal(200, (int)health.StatusCode);
         foreach (var user in new[] { "a", "b", "c" }) Login(user, user);
     }
 
@@ -85,6 +85,8 @@ public partial class Api : IDisposable
         var content = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
         Assert.True(status == 0 || (int)response.StatusCode == status,
             $"{path} expected {status}, received {response.StatusCode} {content}");
+        if (path.StartsWith(Panel))
+            Assert.Equal("private, no-store", response.Headers.NonValidated["Cache-Control"].ToString());
         inspect?.Invoke(response);
         if (status == 0) return (int)response.StatusCode;
         return response.Content.Headers.ContentType?.MediaType == "application/json" && content.Length > 0
@@ -101,7 +103,7 @@ public partial class Api : IDisposable
 
     JsonNode Post(string who, string path, int status = 200) => Call(who, path, status, method: "POST");
 
-    void Login(string browser, string user)
+    JsonNode Login(string browser, string user)
     {
         var result = Call(browser, Session, 200, new { username = "trader-" + user, password = "pet-" + user,
             traderId = user == "a" ? "trader-b" : "trader-a" },
@@ -112,6 +114,7 @@ public partial class Api : IDisposable
                 Assert.True(response.Headers.CacheControl!.NoStore);
             });
         Same(new { traderId = "trader-" + user, displayName = "Trader " + user.ToUpperInvariant() }, result);
+        return result;
     }
 
     StreamReader Listen(string who) => Listen(who, "refresh");
@@ -129,12 +132,12 @@ public partial class Api : IDisposable
         return reader;
     }
 
-    static string Line(StreamReader stream) =>
-        stream.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(65)).GetAwaiter().GetResult()!;
-    static string[] Frame(StreamReader stream)
+    static string Line(StreamReader stream, int seconds = 10) =>
+        stream.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(seconds)).GetAwaiter().GetResult()!;
+    static string[] Frame(StreamReader stream, int seconds = 10)
     {
-        var line = Line(stream);
-        while (line.StartsWith(':')) { Assert.Empty(Line(stream)); line = Line(stream); }
+        var line = Line(stream, seconds);
+        while (line.StartsWith(':')) { Assert.Empty(Line(stream)); line = Line(stream, seconds); }
         Assert.Equal("event: refresh", line);
         var data = Line(stream);
         Assert.StartsWith("data: ", data);
@@ -195,10 +198,10 @@ public partial class Api : IDisposable
         return (string)result["bidId"]!;
     }
 
-    JsonNode RaceRequest(string path, object? body = null)
+    JsonNode RaceRequest(string path, object? body = null, string who = "a")
     {
         JsonNode? response = null;
-        var status = Call("a", path, 0, body, "POST",
+        var status = Call(who, path, 0, body, "POST",
             r => response = JsonNode.Parse(r.Content.ReadAsStream()));
         return new JsonObject { ["status"] = status, ["body"] = response };
     }

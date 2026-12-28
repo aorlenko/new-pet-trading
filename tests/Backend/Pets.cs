@@ -78,6 +78,7 @@ public partial class Api
         Barrier([a, b]);
         Assert.Equal(0L, Sql("SELECT Remaining FROM BreedSupply WHERE BreedId='labrador'"));
         Assert.Equal(2L, Sql("SELECT Remaining FROM BreedSupply WHERE BreedId='goldfish'"));
+        Assert.Equal(3L, Sql("SELECT Remaining FROM BreedSupply WHERE BreedId='beagle'"));
     }
 
     [Fact]
@@ -111,21 +112,28 @@ public partial class Api
         Setup();
         if (stock) Sql("UPDATE TraderCashPositions SET AvailableCash='300.0'");
         var count = stock ? 2 : 1;
-        JsonNode Buy(string who, string breed) =>
-            Call(who, Purchase, 0, Order((breed, count)), inspect: response =>
-            {
-                if ((int)response.StatusCode == 409)
-                {
-                    var error = JsonNode.Parse(response.Content.ReadAsStream())!;
-                    Same(stock ? "insufficient_new_supply" : "insufficient_available_cash", error["code"]);
-                }
-            });
-        var codes = await Race(() => Buy("a", "Labrador"), () => Buy(stock ? "b" : "a", stock ? "Labrador" : "Beagle"));
-        Assert.Equal(new[] { 200, 409 }, codes.Order());
+        var other = stock ? "b" : "c";
+        if (!stock) Login(other, "a"); // A second session for the same trader.
+        JsonNode Buy(string who, string breed) => RaceRequest(Purchase, Order((breed, count)), who);
+        var results = await RaceResponses(() => Buy("a", "Labrador"), () => Buy(other, stock ? "Labrador" : "Beagle"));
+        var committed = Assert.Single(results, r => (int)r["status"]! == 200)["body"]!;
+        var rejected = Assert.Single(results, r => (int)r["status"]! == 409)["body"]!;
+        Same(stock ? "insufficient_new_supply" : "insufficient_available_cash", rejected["code"]);
         Assert.Equal((long)count, Sql("SELECT COUNT(*) FROM Pets"));
-        Assert.Equal(60L-count, Sql("SELECT SUM(Remaining) FROM BreedSupply"));
-        Assert.Equal(stock ? 900L : 300L, Sql("SELECT CAST(SUM(AvailableCash) + (SELECT SUM(RetailPrice) FROM Pets JOIN Breeds ON BreedId=Breeds.Id) AS INTEGER) FROM TraderCashPositions"));
+        Assert.Equal(60L - count, Sql("SELECT SUM(Remaining) FROM BreedSupply"));
+        Assert.Equal(6L - count, Sql("SELECT SUM(Remaining) FROM BreedSupply WHERE BreedId IN ('labrador','beagle')"));
+        var total = committed["totalRetailPrice"]!.GetValue<decimal>();
+        Assert.Equal(StoredDecimal("SELECT SUM(CAST(RetailPrice AS NUMERIC)) FROM Pets JOIN Breeds ON BreedId=Breeds.Id"), total);
+        var cash = new[] { "a", "b", "c" }.Sum(user =>
+            StoredDecimal("SELECT AvailableCash FROM TraderCashPositions WHERE TraderId=$p0", "trader-" + user));
+        Assert.Equal((stock ? 900 : 300) - total, cash);
     }
+
+    decimal StoredDecimal(string query, params object[] values) =>
+        Convert.ToDecimal(Sql(query, values), System.Globalization.CultureInfo.InvariantCulture);
+
+    (decimal, decimal) StoredMetrics(string id) => (StoredDecimal("SELECT Health FROM Pets WHERE Id=$p0", id),
+        StoredDecimal("SELECT Desirability FROM Pets WHERE Id=$p0", id));
 
     [Fact]
     public void LifecycleVisibilityAndCanonicalSnapshot()
@@ -133,7 +141,7 @@ public partial class Api
         Setup();
         Pet("pet", years: 3, health: 80, desirability: 5);
         var snapshot = Call("a", "pets/pet/lifecycle").AsObject();
-        Assert.InRange((double)snapshot["ageYears"]!, 3, 3.00001);
+        Assert.Equal(3, (double)snapshot["ageYears"]!, 6);
         snapshot.Remove("ageYears");
         Same(new { petId = "pet", breedId = "poodle", lifespanYears = 14, health = 80, desirability = 5,
             intrinsicValue = 34.57m, expired = false }, snapshot);
@@ -156,7 +164,9 @@ public partial class Api
         Setup();
         Pet("boundary", years: 14 - 3 / 31557600d, health: 80, desirability: 5);
         const string path = "pets/boundary/lifecycle";
-        Same(false, Call("a", path)["expired"]);
+        var current = Call("a", path);
+        Same(false, current["expired"]);
+        Assert.True((double)current["ageYears"]! < 14);
         await Task.Delay(3200);
         var expired = Call("a", path);
         Same(true, expired["expired"]);
@@ -169,13 +179,13 @@ public partial class Api
     void CheckTick(decimal retail)
     {
         var pet = Call("a", "/api/test/valuation/fresh");
+        Same(false, pet["expired"]);
         var health = (decimal)pet["health"]!;
         var desirability = (decimal)pet["desirability"]!;
         Assert.NotEqual((80m, 5m), (health, desirability));
         Assert.InRange(health, 76, 84);
         Assert.InRange(desirability, 4.75m, 5.25m);
-        foreach (var (column, expected) in new[] { ("Health", health), ("Desirability", desirability) })
-            Assert.Equal(expected, Convert.ToDecimal(Sql($"SELECT {column} FROM Pets WHERE Id='fresh'"), System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Equal((health, desirability), StoredMetrics("fresh"));
         var value = retail * health * desirability / 1000 * (1 - (decimal)pet["ageYears"]! / 12);
         Assert.InRange(Math.Abs(value - (decimal)pet["intrinsicValue"]!), 0, 0.005m);
     }
@@ -193,14 +203,20 @@ public partial class Api
         Start(3);
         var owner = Listen("a");
         var other = Listen("b");
-        Selectors(owner, "traderPanel petLifecycle petAnalysis leaderboard");
-        Selectors(other, "leaderboard");
+        Selectors(owner, "traderPanel petLifecycle petAnalysis leaderboard", 5);
+        Selectors(other, "leaderboard", 5);
         CheckTick(1000000);
-        Assert.Equal(0L, Sql("SELECT COUNT(*) FROM Pets WHERE CAST(Health AS REAL) NOT BETWEEN 0 AND 100 OR CAST(Desirability AS REAL) NOT BETWEEN 1 AND 10"));
+        foreach (var id in new[] { "upper", "lower" })
+        {
+            Assert.Equal(1L, Sql("SELECT COUNT(*) FROM Pets WHERE Id=$p0", id));
+            var (health, desirability) = StoredMetrics(id);
+            Assert.InRange(health, 0, 100);
+            Assert.InRange(desirability, 1, 10);
+        }
     }
 
-    static void Selectors(StreamReader reader, string expected) =>
-        Assert.Equal(expected.Split(' ').Order(), Frame(reader).Order());
+    static void Selectors(StreamReader reader, string expected, int seconds = 10) =>
+        Assert.Equal(expected.Split(' ').Order(), Frame(reader, seconds).Order());
 
     [Fact]
     public void PrivateAndPublicExpiryPrecedeDefaultMinuteTick()
@@ -228,8 +244,10 @@ public partial class Api
         var fresh = Call("a", "/api/test/valuation/fresh");
         Same(80, fresh["health"]);
         Same(5, fresh["desirability"]);
-        Assert.Equal(new[] { "marketView", "petAnalysis", "petLifecycle", "traderPanel" }, Frame(owner).Except(["leaderboard"]).Order());
-        Assert.InRange(elapsed.Elapsed.TotalSeconds, 59, 67);
+        Assert.Equal((80m, 5m), StoredMetrics("fresh"));
+        Assert.Equal(new[] { "marketView", "petAnalysis", "petLifecycle", "traderPanel" }, Frame(owner, 65).Except(["leaderboard"]).Order());
+        var seconds = elapsed.Elapsed.TotalSeconds;
+        Assert.True(seconds >= 59 && seconds < 67, $"The default tick arrived after {seconds} seconds");
         CheckTick(100);
     }
 }
