@@ -117,15 +117,16 @@ public partial class Api : IDisposable
     JsonNode Login(string browser, string user)
     {
         var result = Call(browser, Session, 200, new { username = "trader-" + user, password = "pet-" + user,
-            traderId = user == "a" ? "trader-b" : "trader-a" },
-            inspect: response =>
-            {
-                var cookie = response.Headers.GetValues("Set-Cookie").First().ToLowerInvariant();
-                foreach (var flag in new[] { "httponly", "samesite=strict", "path=/api" }) Assert.Contains(flag, cookie);
-                Assert.True(response.Headers.CacheControl!.NoStore);
-            });
+            traderId = user == "a" ? "trader-b" : "trader-a" }, inspect: CheckSessionCookie);
         Same(new { traderId = "trader-" + user, displayName = "Trader " + user.ToUpperInvariant() }, result);
         return result;
+    }
+
+    static void CheckSessionCookie(HttpResponseMessage response)
+    {
+        var cookie = response.Headers.GetValues("Set-Cookie").First().ToLowerInvariant();
+        foreach (var flag in new[] { "httponly", "samesite=strict", "path=/api" }) Assert.Contains(flag, cookie);
+        Assert.True(response.Headers.CacheControl!.NoStore);
     }
 
     static void ExactNoStore(HttpResponseMessage response) =>

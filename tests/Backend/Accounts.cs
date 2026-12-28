@@ -1,6 +1,21 @@
 public partial class Api
 {
     [Fact]
+    public void IdentityLoginWithOnlyUsernameAndPassword()
+    {
+        Start();
+        foreach (var user in new[] { "a", "b", "c" })
+        {
+            ExpectEmpty401(Session);
+            var username = "trader-" + user;
+            var trader = Call("-", Session, 200, new { username, password = "pet-" + user }, inspect: CheckSessionCookie);
+            Same(new { traderId = username, displayName = "Trader " + user.ToUpperInvariant() }, trader);
+            Same(trader, Call("-", Session, inspect: ExactNoStore));
+            Call("-", Session, 204, method: "DELETE");
+        }
+    }
+
+    [Fact]
     public void IdentityPersistsAcrossRequestsAndSignIns()
     {
         Start();
