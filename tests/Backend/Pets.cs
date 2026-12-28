@@ -87,6 +87,9 @@ public partial class Api
         var before = PurchaseState();
         ExpectEmpty401(Purchase, Order(("Labrador", 1)));
         Assert.Equal(before, PurchaseState());
+        // No body and no content type.
+        Same(new { code = "invalid_request" }, Post("a", Purchase, 400));
+        Assert.Equal(before, PurchaseState());
         foreach (var body in new object[] { "null", "{}", "{\"lines\":", "{\"lines\":null}", Order(),
             "{\"lines\":[],\"lines\":[]}", "{\"lines\":[null]}", Order(("Labrador", 0)), Order(("Labrador", -1)),
             Order(("Labrador", 1.5)), Order(("Labrador", "2")), Order(("Labrador", 1), ("labrador", 1)),
@@ -136,14 +139,14 @@ public partial class Api
             intrinsicValue = 34.57m, expired = false }, snapshot);
         foreach (var id in new[] { "pet", "unknown", "Pet" })
             Same(new { code = "petNotFound" }, Call("b", $"pets/{id}/lifecycle", 404));
-        Call("a", "pets/Pet/lifecycle", 404);
+        Same(new { code = "petNotFound" }, Call("a", "pets/Pet/lifecycle", 404));
         ListPet("pet");
         Call("b", "pets/pet/lifecycle");
         ExpectEmpty401("pets/pet/lifecycle");
         clients["-"].DefaultRequestHeaders.Add("Cookie", "trading-pets-session=invalid");
         ExpectEmpty401("pets/pet/lifecycle");
         Sql("UPDATE Listings SET IsActive=0");
-        Call("b", "pets/pet/lifecycle", 404);
+        Same(new { code = "petNotFound" }, Call("b", "pets/pet/lifecycle", 404));
         Call("a", "pets/pet/lifecycle");
     }
 
@@ -184,6 +187,8 @@ public partial class Api
         Pet("fresh", "a", 0, 80, 5, "labrador");
         Pet("upper", "a", 0, 100, 10, "labrador");
         Pet("lower", "a", 0, 0, 1, "labrador");
+        // A closed listing must not make the owner's metrics public.
+        Sql("INSERT INTO Listings (ListingId,PetId,SellerId,AskingPrice,ListedAt,IsActive) VALUES ('closed','fresh','trader-a','20',0,0)");
         Sql("UPDATE Breeds SET RetailPrice='1000000' WHERE Id='labrador'");
         Start(3);
         var owner = Listen("a");
@@ -204,7 +209,7 @@ public partial class Api
         Pet("fresh", "a", 0, 80, 5, "labrador");
         Pet("private", "a", 12 - 9 / 31557600d, 80, 5, "labrador");
         Pet("public", "a", 12 - 15 / 31557600d, 80, 5, "labrador");
-        Sql("INSERT INTO Listings (ListingId,PetId,SellerId,AskingPrice,ListedAt,IsActive) SELECT Id,Id,OwnerId,'20',0,Id!='private' FROM Pets");
+        Sql("INSERT INTO Listings (ListingId,PetId,SellerId,AskingPrice,ListedAt,IsActive) SELECT Id,Id,OwnerId,'20',0,Id='public' FROM Pets WHERE Id!='fresh'");
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
         Start();
         var owner = Listen("a");
@@ -220,7 +225,9 @@ public partial class Api
         Same(0, Call("b", "/api/test/valuation/public")["intrinsicValue"]);
         Assert.True(elapsed.Elapsed.TotalSeconds < 18);
         Assert.Equal(1L, Sql("SELECT IsActive FROM Listings WHERE PetId='public'"));
-        Same(80, Call("a", "/api/test/valuation/fresh")["health"]);
+        var fresh = Call("a", "/api/test/valuation/fresh");
+        Same(80, fresh["health"]);
+        Same(5, fresh["desirability"]);
         Assert.Equal(new[] { "marketView", "petAnalysis", "petLifecycle", "traderPanel" }, Frame(owner).Except(["leaderboard"]).Order());
         Assert.InRange(elapsed.Elapsed.TotalSeconds, 59, 67);
         CheckTick(100);

@@ -8,7 +8,9 @@ public partial class Api
         {
             var other = user == "a" ? "trader-b" : "trader-a";
             clients[user].DefaultRequestHeaders.Add("X-Trader-Id", other);
+            clients[user].DefaultRequestHeaders.Accept.ParseAdd("text/event-stream");
             var current = Call(user, Session + "?traderId=" + other, inspect: r => Assert.True(r.Headers.CacheControl!.NoStore));
+            clients[user].DefaultRequestHeaders.Accept.Clear();
             Same(new { traderId = "trader-" + user, displayName = "Trader " + user.ToUpperInvariant() }, current);
             Call(user, Session, 204, method: "DELETE");
             ExpectEmpty401(Session, user: user);

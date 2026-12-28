@@ -9,7 +9,9 @@ public partial class Api
         var seller = Listen("a");
         var viewer = Listen("b");
         const string state = "/test/listing-state/expired";
-        var before = Call("a", state)["pet"];
+        var before = Call("a", state)["pet"]!;
+        Same(true, before["expired"]);
+        Same(0, before["intrinsicValue"]);
         ExpectEmpty401("listings", new { petId = "expired", askingPrice = 55 });
         foreach (var raw in new[] { "", "{", "null", "[]", "{}", """{"petId":"expired","askingPrice":"55"}""",
             """{"petId":"expired","askingPrice":1e999}""", """{"petId":"","askingPrice":55}""",
@@ -65,8 +67,9 @@ public partial class Api
         Same(winner == results[0] ? 1 : 2, row["askingPrice"]);
         row["isActive"] = true;
         Same(row, Assert.Single(Call("a", "/test/listing-state/race")["activeListings"]!.AsArray()));
-        Assert.Throws<Microsoft.Data.Sqlite.SqliteException>(() =>
+        var error = Assert.Throws<Microsoft.Data.Sqlite.SqliteException>(() =>
             Sql("INSERT INTO Listings SELECT 'duplicate',PetId,SellerId,AskingPrice,ListedAt,1 FROM Listings"));
+        Assert.Equal(19, error.SqliteErrorCode); // SQLITE_CONSTRAINT
     }
 
     static string Withdraw(string listing) => $"listings/{listing}/withdraw";
@@ -106,6 +109,7 @@ public partial class Api
         Assert.NotEqual(listingId, relisted);
         Same("listing_not_active", Post("a", Withdraw(listingId), 409)["code"]);
         Barrier(staleReaders);
+        Cash("b", 100, 0);
         Assert.Equal(relisted, Sql("SELECT ListingId FROM Listings WHERE IsActive=1"));
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM Bids WHERE ListingId=$p0", relisted));
         Assert.Equal(1L, Sql("SELECT COUNT(*) FROM BidNotices WHERE Kind='bidRejected'"));
@@ -144,6 +148,7 @@ public partial class Api
         Barrier(readers);
         Assert.Equal(1L, Sql("SELECT IsActive FROM Listings WHERE ListingId=$p0", listing));
         Assert.Equal("Active", Sql("SELECT Status FROM Bids WHERE BidId=$p0", first));
+        Assert.Equal(DBNull.Value, Sql("SELECT Reason FROM Bids WHERE BidId=$p0", first));
         Cash("b", 45, 55);
         Assert.Equal(0L, Sql("SELECT COUNT(*) FROM BidNotices WHERE Kind='bidRejected'"));
         Sql("DROP TRIGGER FailNotice");
@@ -201,7 +206,12 @@ public partial class Api
     {
         Start();
         const string market = "market/listings";
-        JsonNode Analyze(string id, int status = 200) => Call("c", $"listings/{id}/analysis", status);
+        JsonNode Analyze(string id, int status = 200)
+        {
+            var result = Call("c", $"listings/{id}/analysis", status);
+            if (status == 404) Same(new { code = "listingNotFound" }, result);
+            return result;
+        }
         Same(new { listings = Array.Empty<object>() }, Call("c", market));
         var pet = (string)Call("a", Purchase, 200, Order(("Poodle", 1)))["pets"]![0]!["petId"]!;
         Sql("UPDATE Pets SET CreatedAt=$p0", DateTimeOffset.UtcNow.AddDays(-730.5));
@@ -237,8 +247,8 @@ public partial class Api
             Same(new { breedName, maintenanceCost, pet = new { petId, breedId = breedName.ToLowerInvariant(),
                 lifespanYears, health, desirability, intrinsicValue, expired } }, analysis);
         }
-        Same("invalidListingId", Analyze("%20", 400)["code"]);
-        Same("listingNotFound", Analyze("unknown", 404)["code"]);
+        Same(new { code = "invalidListingId" }, Analyze("%20", 400));
+        Analyze("unknown", 404);
         Analyze(poodle.ToUpperInvariant(), 404);
         Post("a", Withdraw(poodle));
         Same(new { listings = new[] { dogRow } }, Call("c", market));
@@ -268,12 +278,13 @@ public partial class Api
         Pet("retail", years: 30);
         Pet("traded", "b", 30);
         Pet("private", "b", 30);
-        Same("authenticationRequired", Call("-", Panel, 401)["code"]);
+        void PrivateNoStore(HttpResponseMessage r) =>
+            Assert.True(r.Headers.CacheControl!.Private && r.Headers.CacheControl.NoStore);
+        Same(new { code = "authenticationRequired" }, Call("-", Panel, 401, inspect: PrivateNoStore));
         Post("b", Accept(Bid(ListPet("traded", "b"), 25, "a")));
         var listingId = ListPet("retail", "a", 60);
         var bid = Bid(listingId, 12);
-        var panel = Call("a", Panel + "?traderId=trader-b", inspect: r =>
-            Assert.True(r.Headers.CacheControl!.Private && r.Headers.CacheControl.NoStore));
+        var panel = Call("a", Panel + "?traderId=trader-b", inspect: PrivateNoStore);
         var rows = panel["inventory"]!.AsArray().ToDictionary(x => (string)x!["lifecycle"]!["petId"]!);
         var intrinsic = (decimal)rows["live"]!["lifecycle"]!["intrinsicValue"]!;
         Assert.True(intrinsic > 0);

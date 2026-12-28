@@ -64,12 +64,15 @@ public partial class Api
         Same(higher, active["bidId"]);
         Same("Trader C", active["buyerTraderName"]);
         Call("c", Active(id), 404);
-        var notice = Notices("b").Last()!;
-        Same("bidOutbid", notice["kind"]);
-        Same(55, notice["price"]);
-        Same("bidHighest", Notices("c").Last()!["kind"]);
-        Same("Trader C", notice["counterparty"]);
-        Same("first", notice["pet"]!["petId"]);
+        foreach (var (user, kind, price, counterparty) in new[] {
+            ("a", "bidReceived", 60, "Trader C"), ("b", "bidOutbid", 55, "Trader C"), ("c", "bidHighest", 60, "Trader A") })
+        {
+            var notice = Notices(user).Last()!;
+            Same(kind, notice["kind"]);
+            Same(price, notice["price"]);
+            Same(counterparty, notice["counterparty"]);
+            Same("first", notice["pet"]!["petId"]);
+        }
     }
 
     [Fact]
