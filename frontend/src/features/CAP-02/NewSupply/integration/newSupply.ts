@@ -37,7 +37,12 @@ export default {
       if (!response.ok) {
         throw new Error(`New pet purchase failed (HTTP ${response.status})`);
       }
-      return response.json();
+      const receipt = await response.json();
+      if (!Array.isArray(receipt?.pets) || !receipt.pets.length || !Array.isArray(receipt.supplies)
+        || !Number.isFinite(receipt.availableCash) || !Number.isFinite(receipt.totalRetailPrice)) {
+        throw new Error("Missing purchase receipt");
+      }
+      return receipt;
     },
   },
 } satisfies NewSupplyBindings;
