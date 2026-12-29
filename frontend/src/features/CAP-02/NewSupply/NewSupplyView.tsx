@@ -1,5 +1,8 @@
 import { useRef, useState } from "react";
 import type { FormEvent } from "react";
+import { refreshSubscription } from "../../../refresh/subscription";
+import type { TraderPanelSnapshot } from "../../CAP-04/Inventory/TraderPanel";
+import account from "../../CAP-04/integration/traderPanel";
 import { WorkspaceRowActions } from "../../CAP-01/Workspace/contributions";
 import { useWorkspaceCommand, useWorkspaceQuery } from "../../CAP-01/Workspace/session";
 import { describeShortfall, formatDollars, preparePurchase, purchaseMessages } from "./purchase";
@@ -106,7 +109,7 @@ function PurchaseForm({ breeds, supplies, binding, onPurchase }: {
   breeds: readonly Breed[];
   supplies: readonly BreedSupply[];
   binding: NonNullable<NewSupplyBindings["purchase"]>;
-  onPurchase: (receipt: PurchaseResult) => void;
+  onPurchase: (receipt?: PurchaseResult) => void;
 }) {
   const purchase = useWorkspaceCommand(binding);
   const nextId = useRef(1);
@@ -114,6 +117,7 @@ function PurchaseForm({ breeds, supplies, binding, onPurchase }: {
   const [messages, setMessages] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
+  const [unconfirmed, setUnconfirmed] = useState<Breed[]>([]);
   const prepared = preparePurchase(lines, breeds, supplies);
 
   function updateLine(id: number, patch: Partial<DraftLine>) {
@@ -138,6 +142,8 @@ function PurchaseForm({ breeds, supplies, binding, onPurchase }: {
 
     pending.current = true;
     setBusy(true);
+    setUnconfirmed([]);
+    onPurchase(undefined);
     setMessages([]);
     try {
       const result = await purchase(prepared.request);
@@ -145,7 +151,14 @@ function PurchaseForm({ breeds, supplies, binding, onPurchase }: {
         onPurchase(result.data);
         setLines([{ id: nextId.current++, breedId: "", quantity: "1" }]);
       } else if (result.status === "error") {
-        setMessages(purchaseMessages(result.error));
+        if (result.error instanceof Error) {
+          refreshSubscription.refetch(["newSupply"]);
+          setUnconfirmed(breeds.filter(breed =>
+            prepared.request.lines.some(line => line.breed === breed.breed)));
+          setLines([{ id: nextId.current++, breedId: "", quantity: "1" }]);
+        } else {
+          setMessages(purchaseMessages(result.error));
+        }
       }
     } finally {
       pending.current = false;
@@ -154,7 +167,12 @@ function PurchaseForm({ breeds, supplies, binding, onPurchase }: {
   }
 
   if (!breeds.length || !supplies.length) {
-    return <p>Purchasing requires the pet dictionary and new supply.</p>;
+    return (
+      <>
+        <p>Purchasing requires the pet dictionary and new supply.</p>
+        {unconfirmed.length > 0 && <AccountCheck breeds={unconfirmed} />}
+      </>
+    );
   }
 
   return (
@@ -187,8 +205,29 @@ function PurchaseForm({ breeds, supplies, binding, onPurchase }: {
           {busy ? "Purchasing…" : "Purchase pets"}
         </button>
       </fieldset>
+      {unconfirmed.length > 0 && <AccountCheck breeds={unconfirmed} />}
       {messages.length > 0 && <div role="alert">{messages.map(message => <p key={message}>{message}</p>)}</div>}
     </form>
+  );
+}
+
+function AccountCheck({ breeds }: { breeds: Breed[] }) {
+  const panel = useWorkspaceQuery<void, TraderPanelSnapshot>(account.traderPanel, undefined);
+  return (
+    <div role="alert">
+      <p>Receipt unavailable. Check your account before buying again. No retry was sent.</p>
+      {panel.status === "idle" && <p>Refreshing your account…</p>}
+      {panel.status === "ready" ? (
+        <>
+          <p>Available cash now {formatDollars(panel.data.availableCash)}</p>
+          {breeds.map(({ breedId, breed }) => (
+            <p key={breedId}>{breed} owned now: {
+              panel.data.inventory.filter(pet => pet.lifecycle.breedId === breedId).length
+            }</p>
+          ))}
+        </>
+      ) : panel.status !== "idle" && <p>Account refresh failed. Check the Dashboard.</p>}
+    </div>
   );
 }
 

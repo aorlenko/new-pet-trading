@@ -13,7 +13,8 @@ internal sealed class NewPetPurchases(
     TraderCashOperations cashOperations,
     PetOperations petOperations,
     PetLifecycleSnapshots lifecycle,
-    IRefreshPublisher refresh)
+    IRefreshPublisher refresh,
+    ILogger<NewPetPurchases> logger)
 {
     public async Task<IResult> ExecuteAsync(
         string traderId, IReadOnlyDictionary<string, decimal> quantities, CancellationToken cancellationToken)
@@ -88,14 +89,30 @@ internal sealed class NewPetPurchases(
         }
 
         await database.SaveChangesAsync(cancellationToken);
+        // Finish formatting the receipt while a failure can still roll back the debit.
+        var receipt = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+            new { totalRetailPrice, availableCash = account.AvailableCash, pets, supplies },
+            System.Text.Json.JsonSerializerOptions.Web);
         await transaction.CommitAsync(cancellationToken);
-        refresh.PublishCommitted(
-            RefreshSignal.ForAllTraders(RefreshResource.NewSupply),
+
+        Publish(RefreshSignal.ForAllTraders(RefreshResource.NewSupply),
             RefreshSignal.ForAllTraders(RefreshResource.MarketView),
             RefreshSignal.ForAllTraders(RefreshResource.Leaderboard));
-        refresh.PublishCommitted(RefreshSignal.ForTraders(RefreshResource.TraderPanel, traderId));
+        Publish(RefreshSignal.ForTraders(RefreshResource.TraderPanel, traderId));
+        return TypedResults.Bytes(receipt, "application/json");
+    }
 
-        return TypedResults.Ok(new { totalRetailPrice, availableCash = account.AvailableCash, pets, supplies });
+    private void Publish(params RefreshSignal[] signals)
+    {
+        try
+        {
+            refresh.PublishCommitted(signals);
+        }
+        catch (Exception error)
+        {
+            // A notification failure cannot undo the sale or invalidate its receipt.
+            logger.LogWarning(error, "Could not publish refresh after a committed purchase");
+        }
     }
 
     private sealed record BreedOrder(Breed Breed, decimal Quantity);

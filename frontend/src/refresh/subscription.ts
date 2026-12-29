@@ -121,7 +121,7 @@ export class RefreshSubscription {
     };
   }
 
-  private refetch(resources?: readonly RefreshResource[]): void {
+  refetch(resources?: readonly RefreshResource[]): void {
     for (const query of this.queries) {
       if (resources === undefined || resources.some(resource => query.resources.has(resource))) {
         query.refetch();

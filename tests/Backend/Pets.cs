@@ -11,6 +11,22 @@ public partial class Api
     ];
 
     [Fact]
+    public void SinglePurchaseReturnsReceiptEvenWhenRefreshFails()
+    {
+        Setup(Host.RecordRefresh);
+        Call("a", "/test/fail-refresh", method: "POST");
+        var result = Call("a", Purchase, 200, Order(("Beagle", 1)));
+        Same(90, result["totalRetailPrice"]);
+        Same(10, result["availableCash"]);
+        Same(2, result["supplies"]![0]!["newSupplyCount"]);
+        var pet = Assert.Single(result["pets"]!.AsArray());
+        var panel = Call("a", Panel);
+        Same(10, panel["availableCash"]);
+        var owned = Assert.Single(panel["inventory"]!.AsArray());
+        Same(pet!["petId"]!, owned!["lifecycle"]!["petId"]);
+    }
+
+    [Fact]
     public async Task PurchaseRejectionsAndRefreshVisibility()
     {
         Setup();

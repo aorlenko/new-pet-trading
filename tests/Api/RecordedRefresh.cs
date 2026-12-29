@@ -19,15 +19,21 @@ internal sealed class RecordedRefresh : IBackendFeature
     public void MapEndpoints(IEndpointRouteBuilder endpoints)
     {
         if (endpoints.ServiceProvider.GetRequiredService<IRefreshPublisher>() is Recorder recorder)
+        {
             endpoints.MapGet("/test/publishes", () => recorder.Drain());
+            endpoints.MapPost("/test/fail-refresh", () => { recorder.FailRefresh = true; });
+        }
     }
 
     private sealed class Recorder(RefreshHub hub) : IRefreshPublisher
     {
         private readonly ConcurrentQueue<RefreshSignal[]> calls = new();
 
+        public bool FailRefresh { get; set; }
+
         public void PublishCommitted(params RefreshSignal[] signals)
         {
+            if (FailRefresh) throw new InvalidOperationException("Simulated refresh failure");
             calls.Enqueue(signals);
             hub.PublishCommitted(signals);
         }
