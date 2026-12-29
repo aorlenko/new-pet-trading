@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { runBrowserCase } from "./run";
 
@@ -45,9 +46,9 @@ test("Workspace shows only the selected dashboard or market", async ({ page }, t
   await expect(page.getByText("No active listings.")).toBeVisible();
   await expect(page.getByRole("form", { name: "Bid batch" })).toBeVisible();
   await expect(page.getByText("No bids.")).toBeVisible();
-  await testInfo.attach("secondary-market", {
-    body: await page.screenshot({ animations: "disabled" }), contentType: "image/png",
-  });
+  const body = await page.screenshot({ animations: "disabled" });
+  await testInfo.attach("secondary-market", { body, contentType: "image/png" });
+  await writeFile(testInfo.outputPath("secondary-market.png"), body);
 
   await menu.getByText("Dashboard").click();
   await expect(headings).toHaveText(dashboard);
