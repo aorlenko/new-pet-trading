@@ -70,23 +70,22 @@ a { color: var(--accent); }
 }
 
 .trader-workspace__navigation {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
   margin: 0 0 1.25rem;
   padding: 0;
   list-style: none;
 }
 
-.trader-workspace__navigation a {
-  display: block;
-  padding: 0.3rem 0.65rem;
-  border: 1px solid var(--border);
-  border-radius: 0.45rem;
-  font-size: 0.875rem;
-  text-decoration: none;
+.trader-workspace__navigation li {
+  min-width: 0;
+  display: grid;
 }
 
-.trader-workspace__navigation a:hover {
-  background: var(--raised);
-  text-decoration: underline;
+.trader-workspace__navigation button {
+  padding-inline: 0.25rem;
+  font-size: clamp(0.8125rem, 3.6vw, 1rem);
 }
 
 .trader-workspace__sign-in { align-items: end; }
@@ -221,5 +220,5 @@ a { color: var(--accent); }
 }
 
 @media (min-width: 82rem) {
-  .trader-workspace__sections { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .trader-workspace__sections { grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); }
 }
