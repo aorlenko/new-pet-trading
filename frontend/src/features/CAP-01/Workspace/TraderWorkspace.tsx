@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { getCurrentTrader, signIn, signOut } from "../../../identity/client";
 import type { TraderIdentity } from "../../../identity/client";
@@ -16,19 +16,19 @@ const traders = [
   { traderId: "trader-c", displayName: "Trader C" },
 ] as const;
 
-const screens = ["Dashboard", "Primary market", "Secondary market"] as const;
+const screens = ["Dashboard", "Primary market", "Bids", "My listings"] as const;
 type Screen = typeof screens[number];
 
-const sections: readonly { screen: Screen; resource: RefreshResource; title: string }[] = [
-  { screen: "Primary market", resource: "newSupply", title: "Breed dictionary and buying" },
-  { screen: "Secondary market", resource: "marketView", title: "Market listings" },
-  { screen: "Secondary market", resource: "traderPanel", title: "List my pets" },
-  { screen: "Dashboard", resource: "traderPanel", title: "Cash and owner inventory" },
-  { screen: "Secondary market", resource: "ownBids", title: "My bids" },
-  { screen: "Dashboard", resource: "petAnalysis", title: "Pet fundamentals" },
-  { screen: "Dashboard", resource: "petLifecycle", title: "Pet lifecycle" },
-  { screen: "Dashboard", resource: "notifications", title: "Notifications" },
-  { screen: "Dashboard", resource: "leaderboard", title: "Leaderboard" },
+const sections: readonly { screen: Screen; placement: RefreshResource | "listingManagement"; title?: string }[] = [
+  { screen: "Primary market", placement: "newSupply", title: "Breed dictionary and buying" },
+  { screen: "Bids", placement: "marketView", title: "Market listings" },
+  { screen: "Bids", placement: "ownBids", title: "My bids" },
+  { screen: "My listings", placement: "listingManagement" },
+  { screen: "Dashboard", placement: "traderPanel", title: "Cash and owner inventory" },
+  { screen: "Dashboard", placement: "petAnalysis", title: "Pet fundamentals" },
+  { screen: "Dashboard", placement: "petLifecycle", title: "Pet lifecycle" },
+  { screen: "Dashboard", placement: "notifications", title: "Notifications" },
+  { screen: "Dashboard", placement: "leaderboard", title: "Leaderboard" },
 ];
 
 export function createTraderWorkspace(registrations: readonly TraderWorkspaceRegistration[]) {
@@ -36,8 +36,8 @@ export function createTraderWorkspace(registrations: readonly TraderWorkspaceReg
   const actions = registrations.flatMap(registration => registration.rowActions ?? []);
   const activeSections = sections.map(section => ({
     ...section,
-    id: `trader-workspace-${section.resource}`,
-    views: views.filter(view => view.resource === section.resource),
+    id: `trader-workspace-${section.placement}`,
+    views: views.filter(view => (view.placement ?? view.resource) === section.placement),
   })).filter(section => section.views.length > 0);
 
   return function TraderWorkspace() {
@@ -184,12 +184,15 @@ export function createTraderWorkspace(registrations: readonly TraderWorkspaceReg
                   </ul>
                 </nav>
                 <div className="trader-workspace__sections">
-                  {activeSections.filter(section => section.screen === screen).map(({ id, title, views }) => (
-                    <section aria-labelledby={id} key={id}>
-                      <h3 id={id} tabIndex={-1}>{title}</h3>
-                      {views.map(({ id: viewId, Component }) => <Component key={viewId} />)}
-                    </section>
-                  ))}
+                  {activeSections.filter(section => section.screen === screen).map(({ id, title, views }) => {
+                    const content = views.map(({ id: viewId, Component }) => <Component key={viewId} />);
+                    return title ? (
+                      <section aria-labelledby={id} key={id}>
+                        <h3 id={id} tabIndex={-1}>{title}</h3>
+                        {content}
+                      </section>
+                    ) : <Fragment key={id}>{content}</Fragment>;
+                  })}
                 </div>
               </WorkspaceActionProvider>
             </WorkspaceSessionContext.Provider>
