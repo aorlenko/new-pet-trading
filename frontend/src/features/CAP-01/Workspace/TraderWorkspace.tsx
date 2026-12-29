@@ -22,9 +22,9 @@ type Screen = typeof screens[number];
 const sections: readonly { screen: Screen; resource: RefreshResource; title: string }[] = [
   { screen: "Primary market", resource: "newSupply", title: "Breed dictionary and buying" },
   { screen: "Secondary market", resource: "marketView", title: "Market listings" },
+  { screen: "Secondary market", resource: "traderPanel", title: "List my pets" },
   { screen: "Dashboard", resource: "traderPanel", title: "Cash and owner inventory" },
   { screen: "Secondary market", resource: "ownBids", title: "My bids" },
-  { screen: "Dashboard", resource: "sellerActiveBid", title: "Bids on my listings" },
   { screen: "Dashboard", resource: "petAnalysis", title: "Pet fundamentals" },
   { screen: "Dashboard", resource: "petLifecycle", title: "Pet lifecycle" },
   { screen: "Dashboard", resource: "notifications", title: "Notifications" },
@@ -171,7 +171,7 @@ export function createTraderWorkspace(registrations: readonly TraderWorkspaceReg
           )}
           {session && (
             <WorkspaceSessionContext.Provider key={session.trader.traderId} value={session}>
-              <WorkspaceActionProvider actions={actions}>
+              <WorkspaceActionProvider actions={screen === "Dashboard" ? [] : actions}>
                 <nav aria-label="Workspace sections">
                   <ul className="trader-workspace__navigation">
                     {screens.map(name => (

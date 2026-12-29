@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import type { ResourceRead } from "../../CAP-01";
 import { WorkspaceRowActions } from "../../CAP-01/Workspace/contributions";
-import { useWorkspaceQuery } from "../../CAP-01/Workspace/session";
+import { useWorkspaceQuery, useWorkspaceSession } from "../../CAP-01/Workspace/session";
 import { PetLifecycleMetrics, usePetLifecycle, type PetLifecycle } from "../../CAP-03";
 
 export interface MarketResponse {
@@ -35,6 +35,7 @@ export function Market({ listings, analysis }: {
   analysis?: ResourceRead<string, PetAnalysis | null>;
 }) {
   const result = useWorkspaceQuery(listings, undefined);
+  const { trader } = useWorkspaceSession();
   const [selectedId, setSelectedId] = useState<string>();
   const analysisId = useId();
 
@@ -42,11 +43,12 @@ export function Market({ listings, analysis }: {
   if (result.status === "idle") return <p role="status">Loading market listings…</p>;
   if (result.status === "error") return <p role="alert">Could not load market listings.</p>;
 
-  const active = result.data.listings.find(({ listing }) => listing.listingId === selectedId);
+  const offers = result.data.listings.filter(({ listing }) => listing.sellerId !== trader.traderId);
+  const active = offers.find(({ listing }) => listing.listingId === selectedId);
   return (
     <>
       <MarketListings
-        listings={result.data.listings}
+        listings={offers}
         selectedId={selectedId}
         onSelect={setSelectedId}
       />
