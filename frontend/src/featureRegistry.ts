@@ -7,10 +7,14 @@ export interface FeatureRoute {
   Component: ComponentType;
 }
 
+export interface WorkspaceContributionProps {
+  headerActions: HTMLDivElement | null;
+}
+
 export interface WorkspaceContribution {
   /** A unique ID, for example cap-02-dictionary. */
   id: string;
-  Component: ComponentType;
+  Component: ComponentType<WorkspaceContributionProps>;
 }
 
 export interface FeatureContribution {

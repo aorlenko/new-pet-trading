@@ -1,22 +1,31 @@
+import { useState } from "react";
 import { Link, Route, Routes } from "react-router";
 import { featureRoutes, workspaceContributions } from "./featureRegistry";
+import type { WorkspaceContributionProps } from "./featureRegistry";
 import "./header.css";
 
-function Workspace() {
+function Workspace({ headerActions }: WorkspaceContributionProps) {
   if (workspaceContributions.length === 0) {
     return <p>No workspace features are registered.</p>;
   }
 
-  return workspaceContributions.map(({ id, Component }) => <Component key={id} />);
+  return workspaceContributions.map(({ id, Component }) => (
+    <Component key={id} headerActions={headerActions} />
+  ));
 }
 
 export function App() {
+  const [headerActions, setHeaderActions] = useState<HTMLDivElement | null>(null);
+
   return (
     <>
       <header className="app-header">
-        <div className="platform-title">
-          <h1>PetTrading Platform</h1>
-          <span className="beta-badge">Beta</span>
+        <div className="app-header__title-row">
+          <div className="platform-title">
+            <h1>PetTrading Platform</h1>
+            <span className="beta-badge">Beta</span>
+          </div>
+          <div className="app-header__actions" ref={setHeaderActions} />
         </div>
         {featureRoutes.length > 0 && (
           <nav aria-label="Features">
@@ -31,7 +40,7 @@ export function App() {
       </header>
       <main>
         <Routes>
-          <Route path="/" element={<Workspace />} />
+          <Route path="/" element={<Workspace headerActions={headerActions} />} />
           {featureRoutes.map(({ path, Component }) => (
             <Route key={path} path={path} element={<Component />} />
           ))}
