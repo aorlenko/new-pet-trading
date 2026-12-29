@@ -16,16 +16,19 @@ const traders = [
   { traderId: "trader-c", displayName: "Trader C" },
 ] as const;
 
-const sections: readonly { resource: RefreshResource; title: string }[] = [
-  { resource: "newSupply", title: "Breed dictionary and buying" },
-  { resource: "marketView", title: "Market listings" },
-  { resource: "traderPanel", title: "Cash and owner inventory" },
-  { resource: "ownBids", title: "My bids" },
-  { resource: "sellerActiveBid", title: "Bids on my listings" },
-  { resource: "petAnalysis", title: "Pet fundamentals" },
-  { resource: "petLifecycle", title: "Pet lifecycle" },
-  { resource: "notifications", title: "Notifications" },
-  { resource: "leaderboard", title: "Leaderboard" },
+const screens = ["Dashboard", "Primary market", "Secondary market"] as const;
+type Screen = typeof screens[number];
+
+const sections: readonly { screen: Screen; resource: RefreshResource; title: string }[] = [
+  { screen: "Primary market", resource: "newSupply", title: "Breed dictionary and buying" },
+  { screen: "Secondary market", resource: "marketView", title: "Market listings" },
+  { screen: "Dashboard", resource: "traderPanel", title: "Cash and owner inventory" },
+  { screen: "Secondary market", resource: "ownBids", title: "My bids" },
+  { screen: "Dashboard", resource: "sellerActiveBid", title: "Bids on my listings" },
+  { screen: "Dashboard", resource: "petAnalysis", title: "Pet fundamentals" },
+  { screen: "Dashboard", resource: "petLifecycle", title: "Pet lifecycle" },
+  { screen: "Dashboard", resource: "notifications", title: "Notifications" },
+  { screen: "Dashboard", resource: "leaderboard", title: "Leaderboard" },
 ];
 
 export function createTraderWorkspace(registrations: readonly TraderWorkspaceRegistration[]) {
@@ -38,6 +41,7 @@ export function createTraderWorkspace(registrations: readonly TraderWorkspaceReg
   })).filter(section => section.views.length > 0);
 
   return function TraderWorkspace() {
+    const [screen, setScreen] = useState<Screen>("Dashboard");
     const [selected, setSelected] = useState<TraderIdentity>(traders[0]);
     const [session, setSession] = useState<WorkspaceSession | null>(null);
     const [busy, setBusy] = useState(true);
@@ -50,6 +54,7 @@ export function createTraderWorkspace(registrations: readonly TraderWorkspaceReg
       lifetime.current = new AbortController();
       refreshSubscription.setTrader(trader);
       setSelected(trader);
+      setScreen("Dashboard");
       setSession({ trader, signal: lifetime.current.signal });
     }
 
@@ -169,13 +174,17 @@ export function createTraderWorkspace(registrations: readonly TraderWorkspaceReg
               <WorkspaceActionProvider actions={actions}>
                 <nav aria-label="Workspace sections">
                   <ul className="trader-workspace__navigation">
-                    {activeSections.map(({ id, title }) => (
-                      <li key={id}><a href={`#${id}`}>{title}</a></li>
+                    {screens.map(name => (
+                      <li key={name}>
+                        <button type="button" aria-pressed={screen === name} onClick={() => setScreen(name)}>
+                          {name}
+                        </button>
+                      </li>
                     ))}
                   </ul>
                 </nav>
                 <div className="trader-workspace__sections">
-                  {activeSections.map(({ id, title, views }) => (
+                  {activeSections.filter(section => section.screen === screen).map(({ id, title, views }) => (
                     <section aria-labelledby={id} key={id}>
                       <h3 id={id} tabIndex={-1}>{title}</h3>
                       {views.map(({ id: viewId, Component }) => <Component key={viewId} />)}
