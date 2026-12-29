@@ -23,7 +23,7 @@ public partial class Api
         var panel = Call("a", Panel);
         Same(10, panel["availableCash"]);
         var owned = Assert.Single(panel["inventory"]!.AsArray());
-        Same(pet!["petId"], owned!["lifecycle"]!["petId"]);
+        Same(pet!["petId"]!, owned!["lifecycle"]!["petId"]);
     }
 
     [Fact]

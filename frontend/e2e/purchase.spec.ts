@@ -34,7 +34,7 @@ test("Buy one pet and refresh the account without retrying a lost receipt", asyn
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Primary market" }).click();
-  const select = page.getByLabel("Breed 1", { exact: true });
+  const select = page.getByRole("combobox", { name: "Breed 1" });
   async function buy() {
     await select.selectOption("beagle");
     await expect(page.getByLabel("Quantity 1")).toHaveValue("1");
@@ -55,6 +55,7 @@ test("Buy one pet and refresh the account without retrying a lost receipt", asyn
   expect(orders).toBe(2);
   await alert.scrollIntoViewIfNeeded();
   await testInfo.attach("purchase-account", {
-    body: await page.screenshot({ animations: "disabled" }), contentType: "image/png",
+    body: await page.screenshot({ animations: "disabled", path: testInfo.outputPath("purchase-account.png") }),
+    contentType: "image/png",
   });
 });
