@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
+import { createPortal } from "react-dom";
+import type { WorkspaceContributionProps } from "../../../featureRegistry";
 import { getCurrentTrader, signIn, signOut } from "../../../identity/client";
 import type { TraderIdentity } from "../../../identity/client";
 import { refreshSubscription } from "../../../refresh/subscription";
@@ -40,7 +42,7 @@ export function createTraderWorkspace(registrations: readonly TraderWorkspaceReg
     views: views.filter(view => view.resource === section.resource),
   })).filter(section => section.views.length > 0);
 
-  return function TraderWorkspace() {
+  return function TraderWorkspace({ headerActions }: WorkspaceContributionProps) {
     const [screen, setScreen] = useState<Screen>("Dashboard");
     const [selected, setSelected] = useState<TraderIdentity>(traders[0]);
     const [session, setSession] = useState<WorkspaceSession | null>(null);
@@ -139,6 +141,10 @@ export function createTraderWorkspace(registrations: readonly TraderWorkspaceReg
 
     return (
       <div className="trader-workspace">
+        {session && headerActions && createPortal(
+          <button type="button" onClick={() => void changeSession(selected)}>Sign out</button>,
+          headerActions,
+        )}
         <nav className="trader-workspace__accounts" aria-label="Trader accounts">
           {traders.map(trader => (
             <button type="button" key={trader.traderId} disabled={busy}
@@ -149,12 +155,9 @@ export function createTraderWorkspace(registrations: readonly TraderWorkspaceReg
           ))}
         </nav>
         <section aria-labelledby="trader-workspace-title">
-          <div className="trader-workspace__heading">
-            <h2 id="trader-workspace-title">{selected.displayName} workspace</h2>
-            {session && (
-              <button type="button" onClick={() => void changeSession(selected)}>Sign out</button>
-            )}
-          </div>
+          <h2 className="trader-workspace__heading" id="trader-workspace-title">
+            {selected.displayName} workspace
+          </h2>
           {error && <p role="alert">{error}</p>}
           {busy && <p role="status">Updating Trader session…</p>}
           {signOutFailed && !busy && (
