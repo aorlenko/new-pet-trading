@@ -6,6 +6,7 @@ import type { TraderPanelSnapshot } from "../../CAP-04/Inventory/TraderPanel";
 import account from "../../CAP-04/integration/traderPanel";
 import { WorkspaceRowActions } from "../../CAP-01/Workspace/contributions";
 import { useWorkspaceCommand, useWorkspaceQuery } from "../../CAP-01/Workspace/session";
+import { petName } from "../../CAP-03/Lifecycle/petName";
 import { describeShortfall, formatDollars, preparePurchase, purchaseMessages } from "./purchase";
 import type { Breed, BreedSupply, DraftLine, NewSupplyBindings, PurchaseResult } from "./purchase";
 
@@ -238,7 +239,7 @@ function PurchaseReceipt({ receipt }: { receipt: PurchaseResult }) {
       <p role="status">Purchased {receipt.pets.length} {receipt.pets.length === 1 ? "pet" : "pets"} for {formatDollars(receipt.totalRetailPrice)}.</p>
       <p>Available cash after purchase {formatDollars(receipt.availableCash)}</p>
       <ul aria-label="Purchased pets">
-        {receipt.pets.map(pet => <li key={pet.petId}>{pet.breed} ({pet.petId})</li>)}
+        {receipt.pets.map(pet => <li key={pet.petId}>{petName(pet.petId)} ({pet.breed})</li>)}
       </ul>
       <ul aria-label="Remaining stock after purchase">
         {receipt.supplies.map(supply => (

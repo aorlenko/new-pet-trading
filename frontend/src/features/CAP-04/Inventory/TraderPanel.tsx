@@ -3,6 +3,7 @@ import { WorkspaceRowActions } from "../../CAP-01/Workspace/contributions";
 import { useWorkspaceQuery } from "../../CAP-01/Workspace/session";
 import { PetLifecycleMetrics } from "../../CAP-03/Lifecycle/PetLifecycleMetrics";
 import type { PetLifecycle } from "../../CAP-03/Lifecycle/PetLifecycleMetrics";
+import { petName } from "../../CAP-03/Lifecycle/petName";
 
 type TraderPanelRead = ResourceRead<void, TraderPanelSnapshot>;
 
@@ -99,7 +100,7 @@ function OwnerPets({ pets, label, heading: PetHeading }: {
     <ul className="trader-workspace__pets" aria-label={label}>
       {pets.map(({ lifecycle, marketValue, activeListing }) => (
         <li key={lifecycle.petId}>
-          <PetHeading>{lifecycle.petId}</PetHeading>
+          <PetHeading>{petName(lifecycle.petId)}</PetHeading>
           {activeListing && <p><mark>Listed</mark> · Asking price {dollars.format(activeListing.askingPrice)}</p>}
           <p>Market value {dollars.format(marketValue)}</p>
           <PetLifecycleMetrics lifecycle={lifecycle} />

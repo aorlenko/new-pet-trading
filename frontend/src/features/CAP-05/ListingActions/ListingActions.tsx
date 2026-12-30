@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { ResourceCommand, WorkspaceRow } from "../../CAP-01";
 import { useWorkspaceCommand } from "../../CAP-01/Workspace/session";
+import { petName } from "../../CAP-03/Lifecycle/petName";
 
 type ListingResult = { ok: true } | { ok: false; status: number; message?: string };
 type ListingCommand<Input> = ResourceCommand<Input, ListingResult> & { resource: "traderPanel" };
@@ -77,7 +78,7 @@ export function ListingActions({
 
   const disabled = pending || awaitingRefresh;
   return (
-    <form onSubmit={submit} noValidate aria-label={`Manage listing for ${petId}`}>
+    <form onSubmit={submit} noValidate aria-label={`Manage listing for ${petName(petId)}`}>
       {listingId === undefined && (
         <label>
           Asking price (USD)

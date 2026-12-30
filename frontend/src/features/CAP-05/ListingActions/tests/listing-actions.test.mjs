@@ -58,7 +58,7 @@ test("the discovered owner contribution leaves inventory intact when its binding
   const { rowActions } = feature.traderWorkspace;
   assert.equal(rowActions[0].resource, "traderPanel");
   const html = renderInventory(rowActions, [{ ...pet, activeListing: { listingId: "listing-1", askingPrice: 55 } }]);
-  assert.match(html, /poodle-1.*<mark>Listed<\/mark>.*\$55\.00/);
+  assert.match(html, /Sage Frostridge.*<mark>Listed<\/mark>.*\$55\.00/);
   assert.match(html, /Listing actions unavailable/);
   assert.doesNotMatch(html, /<form|<button/);
 });
@@ -71,10 +71,10 @@ test("the same holding offers relisting after refresh removes its old badge", ()
     Component: ({ row }) => createElement(ListingActions, { row, createListing: command, withdrawListing: command }),
   }];
   const listed = renderInventory(actions, [{ ...pet, activeListing: { listingId: "listing-1", askingPrice: 55 } }]);
-  assert.match(listed, /poodle-1.*<mark>Listed<\/mark>.*Withdraw listing/);
+  assert.match(listed, /Sage Frostridge.*<mark>Listed<\/mark>.*Withdraw listing/);
   assert.doesNotMatch(listed, /name="askingPrice"/);
 
   const withdrawn = renderInventory(actions, [pet]);
-  assert.match(withdrawn, /poodle-1.*Asking price \(USD\).*name="askingPrice".*List pet/);
+  assert.match(withdrawn, /Sage Frostridge.*Asking price \(USD\).*name="askingPrice".*List pet/);
   assert.doesNotMatch(withdrawn, /<mark>Listed|Withdraw listing/);
 });
