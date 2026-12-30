@@ -84,9 +84,10 @@ test("the contract's two Poodles share one inventory with per-pet listing and ac
   assert.match(html, /Total portfolio value<\/dt><dd>\$445\.00/);
   const rows = [...html.matchAll(/<li>(.*?)<\/li>/g)].map(([, row]) => row);
   assert.equal(rows.length, 2);
-  assert.match(rows[0], /poodle-4.*<mark>Listed<\/mark>.*Asking price \$60\.00/);
+  assert.match(rows[0], /Ruby Frostglass.*<mark>Listed<\/mark>.*Asking price \$60\.00/);
   assert.match(rows[0], /Market value \$40\.00.*Intrinsic value<\/dt><dd>\$77\.22/);
-  assert.match(rows[1], /poodle-6/);
+  assert.match(rows[1], /Ruby Frostdrop/);
+  assert.doesNotMatch(html, /poodle-4|poodle-6/);
   assert.doesNotMatch(rows[1], /Listed|Asking price/);
   assert.deepEqual(actionRows, [
     { resource: "traderPanel", petId: "poodle-4", listingId: "listing-2" },
@@ -101,7 +102,7 @@ test("every holding is rendered and an empty inventory retains its balances", ()
   }));
   const fullHtml = renderToStaticMarkup(createElement(TraderPanelDetails, { ...snapshot, inventory }));
   assert.equal([...fullHtml.matchAll(/<li>/g)].length, 125);
-  assert.match(fullHtml, /poodle-124/);
+  assert.match(fullHtml, /Nellie Hollypath/);
 
   const emptyHtml = renderToStaticMarkup(createElement(TraderPanelDetails, { ...snapshot, inventory: [] }));
   assert.match(emptyHtml, /You do not own any pets yet/);

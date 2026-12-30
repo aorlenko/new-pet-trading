@@ -2,17 +2,18 @@ import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { WorkspaceRow } from "../../CAP-01";
 import { useWorkspaceCommand, useWorkspaceSession } from "../../CAP-01/Workspace/session";
+import { petName } from "../../CAP-03/Lifecycle/petName";
 import { useBatchSelection } from "./batchSelection";
 import { batchFailure, batchFeedback, bidAmount, singleFailure, singleFeedback } from "./bids";
 import type { Feedback, PlaceBid, SubmitBidBatch, SubmitBidBatchRequest } from "./bids";
 
 const invalidAmount = "Enter a nonnegative amount in dollars.";
 
-function BidFeedback({ feedback }: { feedback?: Feedback }) {
+function BidFeedback({ feedback, name }: { feedback?: Feedback; name?: string }) {
   if (!feedback) return null;
   return (
     <p role={feedback.kind === "error" ? "alert" : "status"}>
-      {feedback.listingId && <>Listing {feedback.listingId}. </>}
+      {name && <>{name}. </>}
       {feedback.message}
     </p>
   );
@@ -92,6 +93,7 @@ export function BatchBids({ binding }: { binding?: SubmitBidBatch }) {
   const submitting = useRef(false);
   const [pending, setPending] = useState(false);
   const [feedback, setFeedback] = useState<Feedback>();
+  const feedbackPet = entries.find(entry => entry.listingId === feedback?.listingId);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -131,23 +133,26 @@ export function BatchBids({ binding }: { binding?: SubmitBidBatch }) {
       {entries.length < 2 && <p>Add at least two different pets from Market listings.</p>}
       {entries.length > 0 && (
         <ul>
-          {entries.map(entry => (
-            <li key={entry.listingId}>
-              <label>
-                Bid for listing {entry.listingId} (USD)
-                <input type="number" name={entry.listingId} min="0" step="any" required disabled={pending} />
-              </label>
-              <button type="button" disabled={pending}
-                aria-label={`Remove listing ${entry.listingId} from batch`}
-                onClick={() => { remove([entry]); setFeedback(undefined); }}>
-                Remove
-              </button>
-            </li>
-          ))}
+          {entries.map(entry => {
+            const name = petName(entry.petId);
+            return (
+              <li key={entry.listingId}>
+                <label>
+                  Bid for {name} (USD)
+                  <input type="number" name={entry.listingId} min="0" step="any" required disabled={pending} />
+                </label>
+                <button type="button" disabled={pending}
+                  aria-label={`Remove ${name} from batch`}
+                  onClick={() => { remove([entry]); setFeedback(undefined); }}>
+                  Remove
+                </button>
+              </li>
+            );
+          })}
         </ul>
       )}
       <button type="submit" disabled={pending || entries.length < 2}>Submit bid batch</button>
-      <BidFeedback feedback={feedback} />
+      <BidFeedback feedback={feedback} name={feedbackPet && petName(feedbackPet.petId)} />
     </form>
   );
 }

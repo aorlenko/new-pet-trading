@@ -1,6 +1,7 @@
 import { formatDollars, formatPriceInMessage } from "../../../displayNumbers";
 import { useWorkspaceQuery } from "../../CAP-01/Workspace/session";
 import type { ResourceRead, WorkspaceSession } from "../../CAP-01/Workspace/session";
+import { petName } from "../../CAP-03/Lifecycle/petName";
 
 interface Notification {
   notificationId: string;
@@ -37,7 +38,7 @@ export function NotificationEntries({ notifications }: NotificationList) {
           <p>{formatPriceInMessage(message, price)}</p>
           <dl>
             <dt>Pet</dt>
-            <dd>{pet.breed}</dd>
+            <dd>{petName(pet.petId)} ({pet.breed})</dd>
             <dt>Amount</dt>
             <dd>{formatDollars(price)}</dd>
             <dt>Counterparty</dt>
