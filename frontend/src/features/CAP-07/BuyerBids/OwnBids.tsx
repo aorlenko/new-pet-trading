@@ -1,5 +1,6 @@
 import { WorkspaceRowActions } from "../../CAP-01/Workspace/contributions";
 import { useWorkspaceQuery } from "../../CAP-01/Workspace/session";
+import { petName } from "../../CAP-03/Lifecycle/petName";
 import { bidStatuses } from "./bids";
 import type { ListOwnBids, OwnBidList } from "./bids";
 
@@ -16,9 +17,9 @@ export function OwnBidRows({ bids }: OwnBidList) {
   if (visible.length === 0) return <p>No bids.</p>;
   return (
     <ul aria-label="My bid statuses">
-      {visible.map(({ bidId, listingId, amount, status, reason }) => (
+      {visible.map(({ bidId, petId, amount, status, reason }) => (
         <li key={bidId}>
-          <strong>{listingId}</strong> · ${amount} · {bidStatuses[status]}
+          <strong>{petName(petId)}</strong> · ${amount} · {bidStatuses[status]}
           {reason && <> ({reason})</>}
           {status === "active" && <WorkspaceRowActions row={{ resource: "ownBids", bidId }} />}
         </li>

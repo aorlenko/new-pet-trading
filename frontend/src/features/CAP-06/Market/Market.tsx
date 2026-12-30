@@ -3,6 +3,7 @@ import type { ResourceRead } from "../../CAP-01";
 import { WorkspaceRowActions } from "../../CAP-01/Workspace/contributions";
 import { useWorkspaceQuery, useWorkspaceSession } from "../../CAP-01/Workspace/session";
 import { PetLifecycleMetrics, usePetLifecycle, type PetLifecycle } from "../../CAP-03";
+import { petName } from "../../CAP-03/Lifecycle/petName";
 
 export interface MarketResponse {
   listings: readonly MarketListing[];
@@ -54,7 +55,9 @@ export function Market({ listings, analysis }: {
       />
       {selectedId !== undefined && (
         <section aria-labelledby={analysisId}>
-          <h4 id={analysisId}>Pet analysis{active && ` for ${active.breedName}`}</h4>
+          <h4 id={analysisId}>
+            Pet analysis{active && ` for ${petName(active.listing.petId)} (${active.breedName})`}
+          </h4>
           <button type="button" onClick={() => setSelectedId(undefined)}>Close analysis</button>
           {active
             ? <SelectedAnalysis key={selectedId} binding={analysis} row={active} />
@@ -73,22 +76,26 @@ export function MarketListings({ listings, selectedId, onSelect }: MarketRespons
 
   return (
     <ol aria-label="Active listings">
-      {listings.map(({ breedName, listing: { listingId, askingPrice }, mostRecentTradePrice, newSupplyCount }) => (
-        <li key={listingId}>
-          <strong>{breedName}</strong>
-          <dl>
-            <dt>Asking price</dt>
-            <dd>{dollars.format(askingPrice)}</dd>
-            <dt>Last secondary trade</dt>
-            <dd>{mostRecentTradePrice === null ? "No prior trade" : dollars.format(mostRecentTradePrice)}</dd>
-            <dt>New supply</dt>
-            <dd>{newSupplyCount}</dd>
-          </dl>
-          <button type="button" aria-pressed={selectedId === listingId} onClick={() => onSelect(listingId)}>
-            Analyse {breedName}
-          </button>
-        </li>
-      ))}
+      {listings.map(({ breedName, listing, mostRecentTradePrice, newSupplyCount }) => {
+        const { listingId, petId, askingPrice } = listing;
+        const name = petName(petId);
+        return (
+          <li key={listingId}>
+            <strong>{name}</strong> ({breedName})
+            <dl>
+              <dt>Asking price</dt>
+              <dd>{dollars.format(askingPrice)}</dd>
+              <dt>Last secondary trade</dt>
+              <dd>{mostRecentTradePrice === null ? "No prior trade" : dollars.format(mostRecentTradePrice)}</dd>
+              <dt>New supply</dt>
+              <dd>{newSupplyCount}</dd>
+            </dl>
+            <button type="button" aria-pressed={selectedId === listingId} onClick={() => onSelect(listingId)}>
+              Analyse {name}
+            </button>
+          </li>
+        );
+      })}
     </ol>
   );
 }

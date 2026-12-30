@@ -46,11 +46,11 @@ test("preserves server order and shows listing-specific prices and stock", () =>
   // The CAP-06 newestFirst example in the composed contract.
   const listings = [
     {
-      listing: { listingId: "listing-poodle-1", askingPrice: 75 },
+      listing: { listingId: "listing-poodle-1", petId: "pet-poodle", askingPrice: 75 },
       breedName: "Poodle", mostRecentTradePrice: null, newSupplyCount: 2,
     },
     {
-      listing: { listingId: "listing-bulldog-1", askingPrice: 50 },
+      listing: { listingId: "listing-bulldog-1", petId: "pet-bulldog", askingPrice: 50 },
       breedName: "Bulldog", mostRecentTradePrice: 45, newSupplyCount: 0,
     },
   ];
@@ -59,8 +59,8 @@ test("preserves server order and shows listing-specific prices and stock", () =>
   );
   const rows = [...html.matchAll(/<li>(.*?)<\/li>/g)].map(([, row]) => row);
   assert.equal(rows.length, 2);
-  assert.match(rows[0], /Poodle.*\$75\.00.*No prior trade.*<dd>2<\/dd>.*aria-pressed="true"/);
-  assert.match(rows[1], /Bulldog.*\$50\.00.*\$45\.00.*<dd>0<\/dd>.*aria-pressed="false"/);
+  assert.match(rows[0], /Sprout Swanflame.*Poodle.*\$75\.00.*No prior trade.*<dd>2<\/dd>.*aria-pressed="true"/);
+  assert.match(rows[1], /Louie Rainglass.*Bulldog.*\$50\.00.*\$45\.00.*<dd>0<\/dd>.*aria-pressed="false"/);
   assert.match(renderToStaticMarkup(createElement(MarketListings, { listings: [] })), /No active listings/);
 });
 

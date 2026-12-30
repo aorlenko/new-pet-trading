@@ -132,22 +132,22 @@ test("Traders manage their pets separately from bid targets", async ({ page }, t
   await expect(inventory.getByRole("button")).toHaveCount(0);
   await page.getByRole("button", { name: "Bids", exact: true }).click();
   const offers = page.getByRole("list", { name: "Active listings" });
-  await expect(offers.getByRole("button")).toHaveText(["Analyse Beagle"]);
+  await expect(offers.getByRole("button")).toHaveText(["Analyse Twig Summerspring"]);
   const myBids = page.getByRole("region", { name: "My bids" });
-  await expect(myBids).toContainText("other · $72 · Active");
+  await expect(myBids).toContainText("Twig Summerspring · $72 · Active");
   await expect(myBids.getByRole("button", { name: "Withdraw bid" })).toBeEnabled();
   await expect(page.getByRole("form", { name: /Manage listing/ })).toHaveCount(0);
-  await offers.getByText("Analyse Beagle").click();
+  await offers.getByRole("button", { name: "Analyse Twig Summerspring" }).click();
   await expect(page.getByRole("button", { name: "Place bid" })).toBeEnabled();
 
   await page.getByRole("button", { name: "My listings" }).click();
   const myPets = page.getByRole("region", { name: "My pets", exact: true });
   const listedPets = page.getByRole("region", { name: "Listed pets", exact: true });
-  const pepperForm = myPets.getByRole("form", { name: "Manage listing for Pepper" });
-  const listedPepper = listedPets.getByRole("listitem").filter({ hasText: "Pepper" });
+  const pepperForm = myPets.getByRole("form", { name: "Manage listing for Pumpkin Snowbridge" });
+  const listedPepper = listedPets.getByRole("listitem").filter({ hasText: "Pumpkin Snowbridge" });
   await expect(myPets.getByRole("listitem")).toHaveCount(1);
   await expect(listedPets.getByRole("listitem")).toHaveCount(1);
-  await expect(listedPets).toContainText("Poppy");
+  await expect(listedPets).toContainText("Scout Larktide");
   await expect(pepperForm.getByRole("button", { name: "List pet" })).toBeEnabled();
   for (const name of ["Withdraw listing", "Accept bid", "Reject bid"]) {
     await expect(listedPets.getByRole("button", { name })).toBeEnabled();
@@ -174,6 +174,6 @@ test("Traders manage their pets separately from bid targets", async ({ page }, t
   await writeFile(testInfo.outputPath("my-listings-workspace.png"), preview);
 
   await page.getByRole("button", { name: "Dashboard" }).click();
-  await expect(inventory).toContainText("Pepper");
+  await expect(inventory).toContainText("Pumpkin Snowbridge");
   await expect(inventory.getByRole("button")).toHaveCount(0);
 });
