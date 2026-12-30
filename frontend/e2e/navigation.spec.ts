@@ -6,7 +6,7 @@ test("an unknown route offers a way back to the workspace", async ({ baseURL }, 
   await runBrowserCase("missing-page", baseURL!, testInfo);
 });
 
-test("Workspace shows only the selected dashboard or market", async ({ page }, testInfo) => {
+test("Workspace shows only the selected screen", async ({ page }, testInfo) => {
   const fixtures: Record<string, object> = {
     "identity/session": { traderId: "trader-a", displayName: "Trader A" },
     "me/trader-panel": { inventory: [], availableCash: 100, lockedCash: 0, totalPortfolioValue: 100 },
@@ -27,7 +27,7 @@ test("Workspace shows only the selected dashboard or market", async ({ page }, t
   const menu = page.getByRole("navigation", { name: "Workspace sections" });
   const headings = page.locator("h3");
   const dashboard = ["Cash and owner inventory", "Notifications", "Leaderboard"];
-  await expect(menu.getByRole("button")).toHaveText(["Dashboard", "Primary market", "Secondary market"]);
+  await expect(menu.getByRole("button")).toHaveText(["Dashboard", "Primary market", "Bids", "My listings"]);
   await expect(menu.getByRole("button", { pressed: true })).toHaveText("Dashboard");
   await expect(headings).toHaveText(dashboard);
   await expect(page.getByText("Available cash")).toBeVisible();
@@ -40,15 +40,22 @@ test("Workspace shows only the selected dashboard or market", async ({ page }, t
   await expect(page.getByText("Buy new pets")).toBeVisible();
   expect(requests.has("me/bids")).toBe(false);
 
-  await menu.getByText("Secondary market").click();
-  await expect(menu.getByRole("button", { pressed: true })).toHaveText("Secondary market");
-  await expect(headings).toHaveText(["Market listings", "List my pets", "My bids"]);
+  await menu.getByRole("button", { name: "Bids", exact: true }).click();
+  await expect(menu.getByRole("button", { pressed: true })).toHaveText("Bids");
+  await expect(headings).toHaveText(["Market listings", "My bids"]);
   await expect(page.getByText("No active listings.")).toBeVisible();
   await expect(page.getByRole("form", { name: "Bid batch" })).toBeVisible();
   await expect(page.getByText("No bids.")).toBeVisible();
   const body = await page.screenshot({ animations: "disabled" });
-  await testInfo.attach("secondary-market", { body, contentType: "image/png" });
-  await writeFile(testInfo.outputPath("secondary-market.png"), body);
+  await testInfo.attach("bids-workspace", { body, contentType: "image/png" });
+  await writeFile(testInfo.outputPath("bids-workspace.png"), body);
+
+  await menu.getByRole("button", { name: "My listings" }).click();
+  await expect(menu.getByRole("button", { pressed: true })).toHaveText("My listings");
+  await expect(headings).toHaveText(["My pets", "Listed pets"]);
+  await expect(page.getByText("You do not own any pets yet.")).toBeVisible();
+  await expect(page.getByText("You have no active listings.")).toBeVisible();
+  await expect(page.getByRole("form", { name: "Bid batch" })).toHaveCount(0);
 
   await menu.getByText("Dashboard").click();
   await expect(headings).toHaveText(dashboard);
@@ -62,18 +69,12 @@ test("Traders manage their pets separately from bid targets", async ({ page }, t
     health: 98, desirability: 8, intrinsicValue: 75, expired: false,
   };
   const activeListing = { listingId: "mine", askingPrice: 90 };
+  let pepperListing: typeof activeListing | undefined;
   const fixtures: Record<string, object> = {
     "identity/session": { traderId: "trader-b", displayName: "Trader B" },
-    "me/trader-panel": {
-      availableCash: 100, lockedCash: 0, totalPortfolioValue: 250,
-      inventory: [
-        { lifecycle, marketValue: 75, activeListing },
-        { lifecycle: { ...lifecycle, petId: "Pepper" }, marketValue: 75 },
-      ],
-    },
     "me/notifications": { notifications: [] },
     leaderboard: { entries: [] },
-    "me/bids": { bids: [] },
+    "me/bids": { bids: [{ bidId: "my-offer", listingId: "other", petId: "Sunny", amount: 72, status: "active" }] },
     "market/listings": { listings: [
       { breedName: "Poodle", listing: { ...activeListing, sellerId: "trader-b", petId: "Poppy" } },
       { breedName: "Beagle", mostRecentTradePrice: null, newSupplyCount: 3,
@@ -85,27 +86,93 @@ test("Traders manage their pets separately from bid targets", async ({ page }, t
       buyerTraderId: "trader-a", buyerTraderName: "Trader A", amount: 85,
     },
   };
+  await page.addInitScript(() => {
+    class FixtureEventSource extends EventTarget {
+      private refresh = () => this.dispatchEvent(new MessageEvent("refresh", {
+        data: JSON.stringify({ resources: ["traderPanel"] }),
+      }));
+
+      constructor() {
+        super();
+        window.addEventListener("fixture-listings-refresh", this.refresh);
+      }
+
+      close() {
+        window.removeEventListener("fixture-listings-refresh", this.refresh);
+      }
+    }
+    window.EventSource = FixtureEventSource as unknown as typeof EventSource;
+  });
   await page.route("**/api/v1/**", route => {
-    const key = new URL(route.request().url()).pathname.slice("/api/v1/".length);
+    const request = route.request();
+    const key = new URL(request.url()).pathname.slice("/api/v1/".length);
+    if (key === "me/trader-panel") {
+      return route.fulfill({ json: {
+        availableCash: 100, lockedCash: 0, totalPortfolioValue: 250,
+        inventory: [
+          { lifecycle, marketValue: 75, activeListing },
+          { lifecycle: { ...lifecycle, petId: "Pepper" }, marketValue: 75, activeListing: pepperListing },
+        ],
+      } });
+    }
+    if (key === "listings" && request.method() === "POST") {
+      expect(request.postDataJSON()).toEqual({ petId: "Pepper", askingPrice: 82 });
+      pepperListing = { listingId: "pepper-offer", askingPrice: 82 };
+      return route.fulfill({ status: 201, json: pepperListing });
+    }
+    if (key === "listings/pepper-offer/withdraw" && request.method() === "POST") {
+      pepperListing = undefined;
+      return route.fulfill({ status: 200 });
+    }
     return fixtures[key] ? route.fulfill({ json: fixtures[key] }) : route.fulfill({ status: 204 });
   });
   await page.goto("/");
   const inventory = page.getByRole("list", { name: "Owned pets" });
   await expect(inventory).toContainText("Listed");
   await expect(inventory.getByRole("button")).toHaveCount(0);
-  await page.getByRole("button", { name: "Secondary market" }).click();
+  await page.getByRole("button", { name: "Bids", exact: true }).click();
   const offers = page.getByRole("list", { name: "Active listings" });
   await expect(offers.getByRole("button")).toHaveText(["Analyse Beagle"]);
-  const seller = page.getByRole("region", { name: "List my pets" });
-  for (const name of ["Withdraw listing", "Accept bid", "Reject bid", "List pet"]) {
-    await expect(seller.getByRole("button", { name })).toBeEnabled();
-  }
-  await seller.getByRole("button", { name: "Withdraw listing" }).scrollIntoViewIfNeeded();
-  await testInfo.attach("seller-controls", {
-    body: await page.screenshot({ animations: "disabled" }), contentType: "image/png",
-  });
+  const myBids = page.getByRole("region", { name: "My bids" });
+  await expect(myBids).toContainText("other · $72 · Active");
+  await expect(myBids.getByRole("button", { name: "Withdraw bid" })).toBeEnabled();
+  await expect(page.getByRole("form", { name: /Manage listing/ })).toHaveCount(0);
   await offers.getByText("Analyse Beagle").click();
   await expect(page.getByRole("button", { name: "Place bid" })).toBeEnabled();
+
+  await page.getByRole("button", { name: "My listings" }).click();
+  const myPets = page.getByRole("region", { name: "My pets", exact: true });
+  const listedPets = page.getByRole("region", { name: "Listed pets", exact: true });
+  const pepperForm = myPets.getByRole("form", { name: "Manage listing for Pepper" });
+  const listedPepper = listedPets.getByRole("listitem").filter({ hasText: "Pepper" });
+  await expect(myPets.getByRole("listitem")).toHaveCount(1);
+  await expect(listedPets.getByRole("listitem")).toHaveCount(1);
+  await expect(listedPets).toContainText("Poppy");
+  await expect(pepperForm.getByRole("button", { name: "List pet" })).toBeEnabled();
+  for (const name of ["Withdraw listing", "Accept bid", "Reject bid"]) {
+    await expect(listedPets.getByRole("button", { name })).toBeEnabled();
+  }
+  await expect(offers).toHaveCount(0);
+  await expect(myBids).toHaveCount(0);
+
+  await pepperForm.getByLabel("Asking price (USD)").fill("82");
+  await pepperForm.getByRole("button", { name: "List pet" }).click();
+  await expect(pepperForm.getByRole("status")).toHaveText("Waiting for inventory to refresh.");
+  await page.evaluate(() => window.dispatchEvent(new Event("fixture-listings-refresh")));
+  await expect(myPets).toContainText("All your pets are listed.");
+  await expect(pepperForm).toHaveCount(0);
+  await expect(listedPepper).toContainText("Asking price $82.00");
+
+  await listedPepper.getByRole("button", { name: "Withdraw listing" }).click();
+  await expect(listedPepper.getByRole("status").filter({ hasText: "Waiting for inventory" })).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("fixture-listings-refresh")));
+  await expect(listedPepper).toHaveCount(0);
+  await expect(pepperForm.getByRole("button", { name: "List pet" })).toBeEnabled();
+
+  const preview = await page.screenshot({ animations: "disabled", fullPage: true });
+  await testInfo.attach("my-listings-workspace", { body: preview, contentType: "image/png" });
+  await writeFile(testInfo.outputPath("my-listings-workspace.png"), preview);
+
   await page.getByRole("button", { name: "Dashboard" }).click();
   await expect(inventory).toContainText("Pepper");
   await expect(inventory.getByRole("button")).toHaveCount(0);

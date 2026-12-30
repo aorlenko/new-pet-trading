@@ -65,7 +65,7 @@ a { color: var(--accent); }
 
 .trader-workspace__navigation {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: stretch;
   margin: 0 0 1.25rem;
   padding: 0;
@@ -208,10 +208,12 @@ a { color: var(--accent); }
 }
 
 .trader-workspace__sections form :is(label, fieldset > div) { margin-bottom: 0.65rem; }
-.trader-workspace__sections [aria-label="Owned pets"] { padding-inline-start: 1.1rem; }
+.trader-workspace__sections .trader-workspace__pets { padding-inline-start: 1.1rem; }
+.trader-workspace__pets > li > h4 { margin: 0; color: var(--text); font-size: 0.875rem; }
 .trader-workspace [role="alert"] { color: #ffb7ad; }
 
 @media (min-width: 48rem) {
+  .trader-workspace__navigation { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .trader-workspace__sections { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .trader-workspace__sections > [aria-labelledby="trader-workspace-newSupply"] { grid-column: span 2; }
 }

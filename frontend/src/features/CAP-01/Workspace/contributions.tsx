@@ -6,6 +6,8 @@ import type { RefreshResource } from "../../../refresh/subscription";
 export interface WorkspaceView {
   id: string;
   resource: RefreshResource;
+  /** Views that render their own panels can opt into a dedicated placement. */
+  placement?: "listingManagement";
   Component: ComponentType;
 }
 
