@@ -1,6 +1,6 @@
 # Regression checks
 
-Install the .NET 10 SDK. From the repository root run
+Install the .NET 10 SDK for backend and contract checks. From the repository root run
 
     dotnet build backend
     dotnet test tests/Backend
@@ -23,8 +23,8 @@ to run just the purchase cases.
 Contract cases compose temporary capability fragments using the built contract
 tool. They check both the generated YAML and diagnostics on invalid input.
 
-For browser checks follow [the Playwright instructions](../frontend/e2e/README.md).
-Direct frontend tests remain JavaScript. From frontend with Node 22.12 or later run
+Browser checks use Node and Chromium. Follow [the Playwright instructions](../frontend/e2e/README.md).
+For direct JavaScript checks, run from frontend with Node 22.12 or later.
 
     npm ci
     npm run build

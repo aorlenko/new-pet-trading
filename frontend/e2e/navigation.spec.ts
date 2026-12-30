@@ -1,9 +1,29 @@
 import { writeFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
-import { runBrowserCase } from "./run";
 
-test("an unknown route offers a way back to the workspace", async ({ baseURL }, testInfo) => {
-  await runBrowserCase("missing-page", baseURL!, testInfo);
+test("an unknown route offers a way back to the workspace", async ({ page }, testInfo) => {
+  test.setTimeout(25_000);
+  await page.route("**/api/v1/identity/session", route => route.fulfill({ status: 401 }));
+  await page.goto("/missing-test-route");
+
+  await expect(page).toHaveURL("/missing-test-route");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("PetTrading Platform");
+  const main = page.getByRole("main");
+  await expect(main).toContainText("Page not found.");
+  const back = main.getByRole("link", { name: "Back to workspace", exact: true });
+  await expect(back).toBeVisible();
+  await expect(back).toHaveAttribute("href", "/");
+  await testInfo.attach("missing-page", {
+    body: await page.screenshot({ animations: "disabled" }),
+    contentType: "image/png",
+  });
+
+  await back.click();
+  await expect(page).toHaveURL("/");
+  await expect(main).toBeVisible();
+  await expect(main).not.toContainText("Page not found.");
+  await expect(main.getByRole("heading", { level: 2, name: "Trader A workspace" })).toBeVisible();
+  await expect(main.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
 });
 
 test("Workspace shows only the selected screen", async ({ page }, testInfo) => {
