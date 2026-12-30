@@ -1,3 +1,4 @@
+import { formatPriceInMessage } from "../../../displayNumbers";
 import type { ResourceCommand, ResourceRead } from "../../CAP-01";
 
 export interface Bid {
@@ -75,7 +76,8 @@ export async function singleFeedback(response: Response, input: PlaceBidInput): 
     }
   }
   if (response.status === 409 && body?.code === "equal_to_active_bid" && typeof body.message === "string") {
-    return { kind: "error", message: `${body.message} Your cash remains unlocked.` };
+    const message = formatPriceInMessage(body.message, input.body.amount);
+    return { kind: "error", message: `${message} Your cash remains unlocked.` };
   }
   if (response.status === 422 && body?.code === "insufficient_available_cash" && isBid(body.bid)
     && body.bid.listingId === input.listingId && body.bid.status === "rejected"
@@ -100,10 +102,13 @@ export async function batchFeedback(response: Response, input: SubmitBidBatchReq
   if (response.status === 401) return { kind: "error", message: "Sign in again to submit a bid batch." };
   if ([400, 403, 404, 409, 422].includes(response.status) && typeof body?.code === "string"
     && typeof body.message === "string") {
-    const listingId = typeof body.bidIndex === "number" && Number.isInteger(body.bidIndex)
-      ? input.bids[body.bidIndex]?.listingId
+    const bid = typeof body.bidIndex === "number" && Number.isInteger(body.bidIndex)
+      ? input.bids[body.bidIndex]
       : undefined;
-    return { kind: "error", message: `No bids were created. ${body.message}`, listingId };
+    const message = bid && body.code === "equal_to_active_bid"
+      ? formatPriceInMessage(body.message, bid.amount)
+      : body.message;
+    return { kind: "error", message: `No bids were created. ${message}`, listingId: bid?.listingId };
   }
   return batchFailure;
 }

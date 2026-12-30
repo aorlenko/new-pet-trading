@@ -57,7 +57,7 @@ test("single outcome distinguishes an active bid, an unlocked tie and a recorded
     code: "equal_to_active_bid", message: "A $55 bid is already active. Enter a higher amount.",
   }, { status: 409 }), { ...input, body: { amount: 55 } });
   assert.equal(tie.kind, "error");
-  assert.match(tie.message, /\$55 bid is already active.*cash remains unlocked/);
+  assert.match(tie.message, /\$55\.00 bid is already active.*cash remains unlocked/);
   const lower = await singleFeedback(Response.json({
     ...bulldog, status: "rejected", reason: "below active bid",
   }, { status: 201 }), input);
@@ -77,6 +77,13 @@ test("batch refusal identifies the indexed listing and combined failure has no l
   assert.deepEqual(lower, {
     kind: "error", listingId: bulldog.listingId,
     message: "No bids were created. The Bulldog bid is below its active bid.",
+  });
+  const tie = await batchFeedback(Response.json({
+    bidIndex: 1, code: "equal_to_active_bid", message: "A $52 bid is already active. Enter a higher amount.",
+  }, { status: 409 }), input);
+  assert.deepEqual(tie, {
+    kind: "error", listingId: bulldog.listingId,
+    message: "No bids were created. A $52.00 bid is already active. Enter a higher amount.",
   });
   const cash = await batchFeedback(Response.json({
     code: "insufficient_available_cash", message: "The combined amount exceeds your available cash.",

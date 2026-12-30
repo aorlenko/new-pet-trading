@@ -1,3 +1,4 @@
+import { formatDollars, formatPriceInMessage } from "../../../displayNumbers";
 import { useWorkspaceQuery } from "../../CAP-01/Workspace/session";
 import type { ResourceRead, WorkspaceSession } from "../../CAP-01/Workspace/session";
 
@@ -16,12 +17,6 @@ export interface NotificationList {
 
 export type ListMyNotifications = (session: WorkspaceSession) => Promise<NotificationList>;
 
-const dollars = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  minimumFractionDigits: 0,
-});
-
 export function NotificationFeed({ binding }: { binding?: ResourceRead<void, NotificationList> }) {
   const result = useWorkspaceQuery(binding, undefined);
 
@@ -39,12 +34,12 @@ export function NotificationEntries({ notifications }: NotificationList) {
     <ol>
       {notifications.map(({ notificationId, message, pet, price, counterparty }) => (
         <li key={notificationId}>
-          <p>{message}</p>
+          <p>{formatPriceInMessage(message, price)}</p>
           <dl>
             <dt>Pet</dt>
             <dd>{pet.breed}</dd>
             <dt>Amount</dt>
-            <dd>{dollars.format(price)}</dd>
+            <dd>{formatDollars(price)}</dd>
             <dt>Counterparty</dt>
             <dd>{counterparty}</dd>
           </dl>
