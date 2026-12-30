@@ -7,6 +7,7 @@ test("Workspace rounds displayed ages, desirability and prices across screens", 
   };
   const olderPet = { ...youngPet, petId: "Cedar", ageYears: 2.6, desirability: 7 };
   const amount = 81.236;
+  const secondAmount = 64.567;
   const fixtures: Record<string, object> = {
     "identity/session": { traderId: "trader-a", displayName: "Trader A" },
     "me/trader-panel": {
@@ -29,9 +30,14 @@ test("Workspace rounds displayed ages, desirability and prices across screens", 
     "market/listings": { listings: [{
       breedId: "beagle", breedName: "Beagle", newSupplyCount: 3, mostRecentTradePrice: 70.235,
       listing: { listingId: "offer", petId: "Sunny", sellerId: "trader-b", askingPrice: 80.125 },
+    }, {
+      breedId: "pug", breedName: "Pug", newSupplyCount: 0, mostRecentTradePrice: null,
+      listing: { listingId: "pug-offer", petId: "Sprout", sellerId: "trader-b", askingPrice: 63.456 },
     }] },
     "listings/offer/analysis": { breedName: "Beagle", maintenanceCost: 4.236 },
+    "listings/pug-offer/analysis": { breedName: "Pug", maintenanceCost: 3 },
     "pets/Sunny/lifecycle": { ...youngPet, petId: "Sunny", ageYears: 1.4 },
+    "pets/Sprout/lifecycle": { ...youngPet, petId: "Sprout", breedId: "pug", ageYears: 2 },
     "me/bids": { bids: [
       { bidId: "active-offer", listingId: "offer", petId: "Sunny", amount, status: "active" },
       { bidId: "old-offer", listingId: "previous", petId: "Sprout", amount: 5, status: "withdrawn" },
@@ -44,6 +50,11 @@ test("Workspace rounds displayed ages, desirability and prices across screens", 
       expect(request.postDataJSON()).toEqual({ amount });
       return route.fulfill({ status: 409, json: {
         code: "equal_to_active_bid", message: "A $81.236 bid is already active. Enter a higher amount.",
+      } });
+    }
+    if (key === "bids/batch" && request.method() === "POST") {
+      return route.fulfill({ status: 409, json: {
+        bidIndex: 1, code: "equal_to_active_bid", message: "A $64.567 bid is already active. Enter a higher amount.",
       } });
     }
     return fixtures[key] ? route.fulfill({ json: fixtures[key] }) : route.fulfill({ status: 204 });
@@ -75,7 +86,8 @@ test("Workspace rounds displayed ages, desirability and prices across screens", 
 
   await menu.getByRole("button", { name: "Bids", exact: true }).click();
   const offers = page.getByRole("list", { name: "Active listings" });
-  await expect(offers.locator("dd")).toHaveText(["$80.13", "$70.24", "3"]);
+  const beagleOffer = offers.getByRole("listitem").filter({ hasText: "Beagle" });
+  await expect(beagleOffer.locator("dd")).toHaveText(["$80.13", "$70.24", "3"]);
   const ownBids = page.getByRole("list", { name: "My bid statuses" });
   await expect(ownBids.getByRole("listitem").filter({ hasText: "offer" })).toContainText("$81.24");
   await expect(ownBids.getByRole("listitem").filter({ hasText: "previous" })).toContainText("$5.00");
@@ -86,6 +98,37 @@ test("Workspace rounds displayed ages, desirability and prices across screens", 
   await bid.getByLabel("Bid amount (USD)").fill(String(amount));
   await bid.getByRole("button", { name: "Place bid" }).click();
   await expect(bid.getByRole("alert")).toContainText("A $81.24 bid is already active.");
+
+  await analysis.getByRole("button", { name: "Add pet to bid batch" }).click();
+  await offers.getByRole("button", { name: "Analyse Pug" }).click();
+  const pugAnalysis = page.getByRole("region", { name: "Pet analysis for Pug" });
+  await pugAnalysis.getByRole("button", { name: "Add pet to bid batch" }).click();
+  await pugAnalysis.getByRole("button", { name: "Close analysis" }).click();
+
+  const batch = page.getByRole("form", { name: "Bid batch" });
+  await batch.getByLabel("Bid for listing offer (USD)", { exact: true }).fill(String(amount));
+  await batch.getByLabel("Bid for listing pug-offer (USD)", { exact: true }).fill(String(secondAmount));
+  const [batchRequest] = await Promise.all([
+    page.waitForRequest(request =>
+      request.method() === "POST" && new URL(request.url()).pathname === "/api/v1/bids/batch",
+    ),
+    batch.getByRole("button", { name: "Submit bid batch" }).click(),
+  ]);
+  expect(batchRequest.postDataJSON()).toEqual({ bids: [
+    { listingId: "offer", amount },
+    { listingId: "pug-offer", amount: secondAmount },
+  ] });
+  const batchAlert = batch.getByRole("alert");
+  await expect(batchAlert).toHaveText(
+    "Listing pug-offer. No bids were created. A $64.57 bid is already active. Enter a higher amount.",
+  );
+  await batchAlert.scrollIntoViewIfNeeded();
+  await testInfo.attach("rounded-batch-bid-conflict", {
+    body: await page.screenshot({
+      animations: "disabled", path: testInfo.outputPath("rounded-batch-bid-conflict.png"),
+    }),
+    contentType: "image/png",
+  });
 
   await menu.getByRole("button", { name: "My listings" }).click();
   const listed = page.getByRole("list", { name: "Actively listed pets" });
