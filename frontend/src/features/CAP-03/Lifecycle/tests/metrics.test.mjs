@@ -14,7 +14,7 @@ const { WorkspaceSessionContext } = await vite.ssrLoadModule(
   "/src/features/CAP-01/Workspace/session.ts",
 );
 
-test("live contract example preserves fractional age and health", () => {
+test("lifecycle displays rounded age and desirability while retaining fractional health", () => {
   const lifecycle = {
     petId: "labrador-3",
     breedId: "labrador",
@@ -26,11 +26,27 @@ test("live contract example preserves fractional age and health", () => {
     expired: false,
   };
   const html = renderToStaticMarkup(createElement(PetLifecycleMetrics, { lifecycle }));
-  assert.match(html, /<dt>Age<\/dt><dd>3\.12 years<\/dd>/);
+  assert.match(html, /<dt>Age<\/dt><dd>3 years<\/dd>/);
   assert.match(html, /<dt>Health<\/dt><dd>92\.11%<\/dd>/);
-  assert.match(html, /<dt>Desirability<\/dt><dd>8<\/dd>/);
+  assert.match(html, /<dt>Desirability<\/dt><dd>8\.0<\/dd>/);
   assert.match(html, /<dt>Intrinsic value<\/dt><dd>\$54\.53<\/dd>/);
   assert.match(html, /<dt>Lifecycle status<\/dt><dd>Active<\/dd>/);
+});
+
+test("lifecycle age uses rounded days below one year and rounded years thereafter", () => {
+  const lifecycle = {
+    petId: "labrador-3", breedId: "labrador", lifespanYears: 12, health: 100,
+    desirability: 8.76, intrinsicValue: 54.536, expired: false,
+  };
+  for (const [ageYears, label] of [
+    [0, "0 days"], [0.003, "1 day"], [0.006, "2 days"], [0.9999, "365 days"],
+    [1, "1 year"], [1.4, "1 year"], [1.6, "2 years"],
+  ]) {
+    const html = renderToStaticMarkup(createElement(PetLifecycleMetrics, { lifecycle: { ...lifecycle, ageYears } }));
+    assert.ok(html.includes(`<dt>Age</dt><dd>${label}</dd>`), label);
+    assert.match(html, /<dt>Desirability<\/dt><dd>8\.8<\/dd>/);
+    assert.match(html, /<dt>Intrinsic value<\/dt><dd>\$54\.54<\/dd>/);
+  }
 });
 
 test("a fresh snapshot at lifespan displays expiry and zero intrinsic value", () => {

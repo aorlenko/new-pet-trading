@@ -134,7 +134,7 @@ test("Traders manage their pets separately from bid targets", async ({ page }, t
   const offers = page.getByRole("list", { name: "Active listings" });
   await expect(offers.getByRole("button")).toHaveText(["Analyse Beagle"]);
   const myBids = page.getByRole("region", { name: "My bids" });
-  await expect(myBids).toContainText("other · $72 · Active");
+  await expect(myBids).toContainText("other · $72.00 · Active");
   await expect(myBids.getByRole("button", { name: "Withdraw bid" })).toBeEnabled();
   await expect(page.getByRole("form", { name: /Manage listing/ })).toHaveCount(0);
   await offers.getByText("Analyse Beagle").click();

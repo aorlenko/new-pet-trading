@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import type { FormEvent } from "react";
+import { formatAge, formatDesirability } from "../../../displayNumbers";
 import { refreshSubscription } from "../../../refresh/subscription";
 import type { TraderPanelSnapshot } from "../../CAP-04/Inventory/TraderPanel";
 import account from "../../CAP-04/integration/traderPanel";
@@ -60,7 +61,7 @@ function DictionaryTable({ breeds }: { breeds: readonly Breed[] }) {
           <th scope="col">Initial desirability (1–10)</th>
           <th scope="col">Maintenance cost</th>
           <th scope="col">Initial health</th>
-          <th scope="col">Initial age (years)</th>
+          <th scope="col">Initial age</th>
           <th scope="col">Fixed retail price</th>
         </tr>
       </thead>
@@ -70,10 +71,10 @@ function DictionaryTable({ breeds }: { breeds: readonly Breed[] }) {
             <td>{breed.type}</td>
             <th scope="row">{breed.breed}</th>
             <td>{breed.lifespanYears}</td>
-            <td>{breed.startingDesirability}</td>
+            <td>{formatDesirability(breed.startingDesirability)}</td>
             <td>{formatDollars(breed.maintenanceCost)}</td>
             <td>{breed.startingHealthPercent}%</td>
-            <td>{breed.startingAgeYears}</td>
+            <td>{formatAge(breed.startingAgeYears)}</td>
             <td>{formatDollars(breed.fixedRetailPrice)}</td>
           </tr>
         ))}

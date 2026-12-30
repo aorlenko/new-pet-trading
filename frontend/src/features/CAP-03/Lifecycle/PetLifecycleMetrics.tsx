@@ -1,3 +1,5 @@
+import { formatAge, formatDesirability, formatDollars } from "../../../displayNumbers";
+
 export interface PetLifecycle {
   petId: string;
   breedId: string;
@@ -9,11 +11,6 @@ export interface PetLifecycle {
   expired: boolean;
 }
 
-const intrinsicValueFormat = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-});
-
 export function PetLifecycleMetrics({ lifecycle }: {
   lifecycle?: PetLifecycle | null;
 }) {
@@ -22,13 +19,13 @@ export function PetLifecycleMetrics({ lifecycle }: {
   return (
     <dl>
       <dt>Age</dt>
-      <dd>{lifecycle.ageYears} {lifecycle.ageYears === 1 ? "year" : "years"}</dd>
+      <dd>{formatAge(lifecycle.ageYears)}</dd>
       <dt>Health</dt>
       <dd>{lifecycle.health}%</dd>
       <dt>Desirability</dt>
-      <dd>{lifecycle.desirability}</dd>
+      <dd>{formatDesirability(lifecycle.desirability)}</dd>
       <dt>Intrinsic value</dt>
-      <dd>{intrinsicValueFormat.format(lifecycle.intrinsicValue)}</dd>
+      <dd>{formatDollars(lifecycle.intrinsicValue)}</dd>
       <dt>Lifecycle status</dt>
       <dd>{lifecycle.expired ? "Expired" : "Active"}</dd>
     </dl>

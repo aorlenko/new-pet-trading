@@ -1,3 +1,4 @@
+import { formatDollars } from "../../../displayNumbers";
 import { WorkspaceRowActions } from "../../CAP-01/Workspace/contributions";
 import { useWorkspaceQuery } from "../../CAP-01/Workspace/session";
 import { bidStatuses } from "./bids";
@@ -18,7 +19,7 @@ export function OwnBidRows({ bids }: OwnBidList) {
     <ul aria-label="My bid statuses">
       {visible.map(({ bidId, listingId, amount, status, reason }) => (
         <li key={bidId}>
-          <strong>{listingId}</strong> · ${amount} · {bidStatuses[status]}
+          <strong>{listingId}</strong> · {formatDollars(amount)} · {bidStatuses[status]}
           {reason && <> ({reason})</>}
           {status === "active" && <WorkspaceRowActions row={{ resource: "ownBids", bidId }} />}
         </li>
