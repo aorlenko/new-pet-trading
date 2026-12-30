@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import type { ResourceRead, TraderFeature } from "../CAP-01";
-import { TraderPanel } from "./Inventory/TraderPanel";
+import { MyListings, TraderPanel } from "./Inventory/TraderPanel";
 import type { TraderPanelSnapshot } from "./Inventory/TraderPanel";
 
 type TraderPanelRead = ResourceRead<void, TraderPanelSnapshot> & { resource: "traderPanel" };
@@ -21,9 +21,16 @@ function TraderPanelView() {
   return createElement(TraderPanel, { binding });
 }
 
+function MyListingsView() {
+  return createElement(MyListings, { binding });
+}
+
 export default {
   traderWorkspace: {
-    views: [{ id: "cap-04-trader-panel", resource: "traderPanel", Component: TraderPanelView }],
+    views: [
+      { id: "cap-04-trader-panel", resource: "traderPanel", Component: TraderPanelView },
+      { id: "cap-04-my-listings", resource: "traderPanel", placement: "listingManagement", Component: MyListingsView },
+    ],
     rowActions: registrations.flatMap(registration => registration.traderWorkspace?.rowActions ?? []),
   },
 } satisfies TraderFeature;
