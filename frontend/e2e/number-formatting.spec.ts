@@ -62,15 +62,15 @@ test("Workspace rounds displayed ages, desirability and prices across screens", 
 
   await page.goto("/");
   const inventory = page.getByRole("list", { name: "Owned pets" });
-  const poppy = inventory.getByRole("listitem").filter({ hasText: "Poppy" });
-  const cedar = inventory.getByRole("listitem").filter({ hasText: "Cedar" });
-  await expect(poppy.locator("dd")).toHaveText(["4 days", "98.25%", "8.8", "$75.13", "Active"]);
-  await expect(poppy).toContainText("Market value $76.01");
-  await expect(cedar.locator("dd")).toHaveText(["3 years", "98.25%", "7.0", "$75.13", "Active"]);
-  await expect(cedar).toContainText("Asking price $90.13");
+  const youngPetRow = inventory.getByRole("listitem").filter({ hasText: "Scout Larktide" });
+  const olderPetRow = inventory.getByRole("listitem").filter({ hasText: "Bonnie Dawnlane" });
+  await expect(youngPetRow.locator("dd")).toHaveText(["4 days", "98.25%", "8.8", "$75.13", "Active"]);
+  await expect(youngPetRow).toContainText("Market value $76.01");
+  await expect(olderPetRow.locator("dd")).toHaveText(["3 years", "98.25%", "7.0", "$75.13", "Active"]);
+  await expect(olderPetRow).toContainText("Asking price $90.13");
   const notifications = page.getByRole("region", { name: "Notifications" });
   await expect(notifications).toContainText("Trader B bid $20.13 on your Beagle.");
-  await expect(notifications.locator("dd")).toHaveText(["Beagle", "$20.13", "Trader B"]);
+  await expect(notifications.locator("dd")).toHaveText(["Bonnie Dawnlane (Beagle)", "$20.13", "Trader B"]);
   await expect(page.getByRole("region", { name: "Leaderboard" })).toContainText("$266.13");
   const body = await page.screenshot({
     animations: "disabled", fullPage: true, path: testInfo.outputPath("rounded-workspace-values.png"),
@@ -89,10 +89,10 @@ test("Workspace rounds displayed ages, desirability and prices across screens", 
   const beagleOffer = offers.getByRole("listitem").filter({ hasText: "Beagle" });
   await expect(beagleOffer.locator("dd")).toHaveText(["$80.13", "$70.24", "3"]);
   const ownBids = page.getByRole("list", { name: "My bid statuses" });
-  await expect(ownBids.getByRole("listitem").filter({ hasText: "offer" })).toContainText("$81.24");
-  await expect(ownBids.getByRole("listitem").filter({ hasText: "previous" })).toContainText("$5.00");
-  await offers.getByRole("button", { name: "Analyse Beagle" }).click();
-  const analysis = page.getByRole("region", { name: "Pet analysis for Beagle" });
+  await expect(ownBids.getByRole("listitem").filter({ hasText: "Twig Summerspring" })).toContainText("$81.24");
+  await expect(ownBids.getByRole("listitem").filter({ hasText: "Basil Fernstep" })).toContainText("$5.00");
+  await offers.getByRole("button", { name: "Analyse Twig Summerspring", exact: true }).click();
+  const analysis = page.getByRole("region", { name: "Pet analysis for Twig Summerspring (Beagle)", exact: true });
   await expect(analysis.locator("dd")).toHaveText(["1 year", "98.25%", "8.8", "$75.13", "Active", "$4.24"]);
   const bid = analysis.getByRole("form", { name: "Single bid" });
   await bid.getByLabel("Bid amount (USD)").fill(String(amount));
@@ -100,14 +100,14 @@ test("Workspace rounds displayed ages, desirability and prices across screens", 
   await expect(bid.getByRole("alert")).toContainText("A $81.24 bid is already active.");
 
   await analysis.getByRole("button", { name: "Add pet to bid batch" }).click();
-  await offers.getByRole("button", { name: "Analyse Pug" }).click();
-  const pugAnalysis = page.getByRole("region", { name: "Pet analysis for Pug" });
+  await offers.getByRole("button", { name: "Analyse Basil Fernstep", exact: true }).click();
+  const pugAnalysis = page.getByRole("region", { name: "Pet analysis for Basil Fernstep (Pug)", exact: true });
   await pugAnalysis.getByRole("button", { name: "Add pet to bid batch" }).click();
   await pugAnalysis.getByRole("button", { name: "Close analysis" }).click();
 
   const batch = page.getByRole("form", { name: "Bid batch" });
-  await batch.getByLabel("Bid for listing offer (USD)", { exact: true }).fill(String(amount));
-  await batch.getByLabel("Bid for listing pug-offer (USD)", { exact: true }).fill(String(secondAmount));
+  await batch.getByLabel("Bid for Twig Summerspring (USD)", { exact: true }).fill(String(amount));
+  await batch.getByLabel("Bid for Basil Fernstep (USD)", { exact: true }).fill(String(secondAmount));
   const [batchRequest] = await Promise.all([
     page.waitForRequest(request =>
       request.method() === "POST" && new URL(request.url()).pathname === "/api/v1/bids/batch",
@@ -120,7 +120,7 @@ test("Workspace rounds displayed ages, desirability and prices across screens", 
   ] });
   const batchAlert = batch.getByRole("alert");
   await expect(batchAlert).toHaveText(
-    "Listing pug-offer. No bids were created. A $64.57 bid is already active. Enter a higher amount.",
+    "Basil Fernstep. No bids were created. A $64.57 bid is already active. Enter a higher amount.",
   );
   await batchAlert.scrollIntoViewIfNeeded();
   await testInfo.attach("rounded-batch-bid-conflict", {

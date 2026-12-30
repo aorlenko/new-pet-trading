@@ -98,8 +98,8 @@ test("Pet names follow the same pets across purchases, inventory and bids", asyn
   const bids = page.getByRole("list", { name: "My bid statuses" });
   const rows = bids.getByRole("listitem");
   await expect(rows).toHaveCount(2);
-  await expect(rows.nth(0)).toContainText(`${second.name} · $52 · Active`);
-  await expect(rows.nth(1)).toHaveText(`${historical.name} · $44 · Rejected (listing withdrawn)`);
+  await expect(rows.nth(0)).toContainText(`${second.name} · $52.00 · Active`);
+  await expect(rows.nth(1)).toHaveText(`${historical.name} · $44.00 · Rejected (listing withdrawn)`);
   await expect(rows.nth(1).getByRole("button")).toHaveCount(0);
   for (const id of [owned.id, first.id, second.id, historical.id, first.listing, second.listing, historical.listing]) {
     await expect(page.getByText(id, { exact: false })).toHaveCount(0);
